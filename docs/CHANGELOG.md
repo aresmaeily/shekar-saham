@@ -1,3 +1,56 @@
+## [2026-11-17] FINAL RC1 AUDIT REMEDIATION — بخش‌های باقی‌ماندهٔ ممیزی روی release/web-rc1 (forward-only)
+
+### Fixed
+- **قرارداد PIT سطح-خط** (`backend/app/domain/fundamental_line_pit.py`, `resolve_line_at_cutoff`): دو یافتهٔ باقی‌ماندهٔ ممیزی رفع شد — (۱) بدون انتخاب دوره، تشخیص تعارض روی «همهٔ دوره‌ها» پیش از انتخاب برنده بود و تعارض یک دورهٔ قدیمی‌تر می‌توانست نتیجهٔ معتبر آخرین دوره را بپوشاند (نقض docstring خود تابع)؛ اکنون تشخیص تعارض فقط در «دورهٔ انتخاب‌شده» است و فروپاشی به آخرین دورهٔ گزارشگری (period_end، تای‌بریک availability سپس fact_id) عیناً طبق docstring عمل می‌کند؛ تعارض دوره‌های غیرانتخاب‌شده همچنان از طریق `resolve_statement_at_cutoff` سطح‌بندی می‌شود و هیچ‌چیز بی‌صدا حل نمی‌شود. (۲) متادیتای `LineResolution.reporting_period` اکنون در همهٔ مسیرهای بازگشت پر می‌شود (شامل NO_FACT برای کلید صریحِ ناشناخته). قواعد cutoff انتشار/بازیابی، تقدم restatement و API سطح-statement بایت-به-بایت بدون تغییر. تصمیم قرارداد پیش از پیاده‌سازی در `docs/active/RC1_LINE_PIT_CONTRACT_RECORD_2026-11-17.md` (بندهای C1..C5).
+- **+۵ تست جدید** `test_fundamental_line_pit.py` (۲۰→۲۵): تعارض دورهٔ قدیمی بدون پوشاندن دورهٔ جدید + سطح‌بندی تعارض در statement-API؛ تعارض در دورهٔ انتخاب‌شده با متادیتا؛ متادیتای دورهٔ صریح در همهٔ حالت‌ها؛ fail-closed کلید ناشناخته/ناقص با نام کلید؛ نام دورهٔ انتخاب‌شده + محدودیت زنجیره. هیچ تست موجودی تغییر نکرد؛ فایل کامل ۲۵/۲۵ PASS.
+
+### Reconciled
+- **هم‌نمیِ تعداد تست در SHA دقیق ممیزی‌شدهٔ 3aa2743** (بخش ۲ directive): محلی py3.13.5 `pytest tests/ -q -rs` = 3315 passed/1 skipped/0f؛ CI واقعی (run 43816058690) = 3314 passed/2 skipped/2w؛ هر دو روی همان مجموعهٔ ۳۳۱۶تایی. skip مشترک: `test_g2_acceptance_harness.py::TestImplementationBinding::test_substantive_changes_since_rejected` (خط ۲۹۴ — HEAD docs-only). skip فقط-CI: `test_report_pdf.py::test_pdf_third_party_parser_roundtrip` (خط ۳۰۸ — poppler pdftotext روی runner استاندارد ubuntu-latest موجود نیست، در محلی هست). شبیه‌سازی CI (پنهان‌سازی همان یک ابزار) توزیع CI را بایت-به-بایت بازتولید کرد (3314/2s/2w). **هیچ تستی حذف/تضعیف/deselect/شرطی-دور زده نشد** — skipif کد از-پیش-کامیت‌شدهٔ مخزن است.
+- شواهد CI در SHA دقیق 3aa2743 راستی‌آزمایی و حفظ شد: run 43816058690 (ci.yml: test-backend + build-docker SUCCESS)، run 43816058680 (windows-validation SUCCESS ⇒ طبق دیسیپلین 5c04719 شکست step-10 در 78ad314 = تکرار محیطی کلاس flake ثبت‌شده)، run 43816058717 (build-installer SUCCESS، artifact `windows-installer-unsigned-3aa27430...` ~109MB، UNSIGNED، نگه‌داری ۳۰ روزه). Vercel جدا و NON-GATING (OA-6). هشدار Node.js 20→24 = کار نگهداشت؛ صفر تغییر در `.github/`.
+- گزارش فارسی نهایی: `docs/active/RELEASE_WEB_RC1_AUDIT_REMEDIATION_FA_2026-11-17.md` — verdict: RELEASE CANDIDATE READY WITH DISCLOSED LIMITATIONS.
+- باتری کامل در درخت اصلاح (پیش‌ازکامیت، همان کد): 3320 passed/1 skipped/0f = 3315+۵ دقیق؛ pyflakes روی فایل‌های تغییر یافته پاک. مرزهای حکمرانی بدون تغییر: AI2_ENABLED=0 / SCHEDULER_ENABLED=0 / verified=False ⇒ SYNTHETIC_OR_PAPER / بدون merge به main / بدون استقرار تولیدی / نصاب UNSIGNED.
+
+## [2026-11-16 RC1-D] DISCRIMINATOR (docs-only, zero code delta) — طبق پیش‌آینهٔ ثبت‌شدهٔ 5c04719
+
+- windows-validation #97 روی SHA دقیق `78ad3144511412748ce292afacdc36b3b33e0f17` FAILURE شد: گام ۱۰ «Runtime log posture (W7 — fail-closed evidence)» با exit code 1؛ گام‌های ۷-۹ (Boot backend W1 / Health+version W2 / Browser E2E 7/7) همگی PASS. 注解: warning «Node.js 20 ... forced to run on Node.js 24» (عامل محیطیِ کاندیدِ ثبت‌شده در پیش‌آینهٔ WAVE-I/J) + «Process completed with exit code 1» (ناموثق مانند ۴ رخداد قبلی). لاگ job طبق GOV-49 محدود به مجوز admin است و از محیط مهندسی استخراج نشد.
+- این پنجمین رخدادِ کلاس خطای فقط-ویندوزِ ثبت‌شده است (7a85528، 99e9da1، a6402cd، 1a4825، اکنون 78ad314). طبق دیسیپلین ثبت‌شده، این کامیت docs-only به‌تنهایی push می‌شود تا اجرای windows روی آن، شکست 78ad314 را طبقه‌بندی کند: PASS = تکرار محیطی کلاس ثبت‌شده (هیچ چیزی سبز تبدیل نمی‌شود)؛ FAIL = ارتقا به نقص واقعی. کد runtime بین دو SHA بایت-به‌بایت یکسان است.
+## [2026-11-16] RC1 AUDIT REMEDIATION — انشعاب release/web-rc1 (forward-only): رفع ۴ مغایرت مستقل ممیزی
+
+### Fixed
+- **PIT چنددوره‌ای خط بنیادی** (`backend/app/domain/fundamental_line_pit.py`): `resolve_statement_at_cutoff` پیش‌تر برای هر metric فقط یک fact برمی‌گرداند و دوره‌های گزارشگری قدیمی‌تر را بی‌صدا کنار می‌گذاشت — نقض دیسیپلین خود ماژول («دوره‌های غایب SURFACED می‌شوند، هرگز بی‌صدا حل نمی‌شوند»). اکنون برای هر جفت `(metric, reporting_period)` یک نتیجهٔ مستقل برمی‌گردد؛ زنجیرهٔ restatement و CONFLICTING_SOURCES هر یک در دورهٔ خودشان؛ قواعد cutoff انتشار/بازیابی عیناً حفظ شده. Rationale تغییر معنایی فقط-سطح-statement در سند `D_O2_FILTER_COMPOSE_IMPLEMENTATION_RECORD_2026-11-15.md` §6 ثبت شده است. فروپاشی سطح-خط (بدون انتخاب دوره) اکنون صریح و قطعی است: برندهٔ آخرین دورهٔ گزارشگری با تای‌بریک availability سپس fact_id.
+- **قالب `.env.production.example` واقعاً اضافه شد** (ریشهٔ مخزن، فقط placeholder، بدون هیچ محرمانهٔ واقعی) — کامیت قبلی (287f349) آن را ادعا کرده بود اما فایل در درخت نهایی موجود نبود؛ **ریشهٔ دقیق: قاعدهٔ فراگیر `.env.*` در `.gitignore` فایل را بی‌صدا نادیده می‌گرفت**؛ اکنون با استثنای `!.env.production.example` اضافه شد (سایر واریانت‌های `.env.*` همچنان نادیده می‌مانند) و مستندات با درخت هم‌خوان است. رفتار fail-closed با تست جدید (`test_production_env_template.py`, ۶ تست) مهار شده: استفادهٔ عینی از قالب در production رد می‌شود؛ قالب پُرشده قبول می‌شود؛ گیت‌های حکمرانی در قالب پین هستند (AI2_ENABLED=0/SCHEDULER_ENABLED=0).
+
+### Corrected (record honesty)
+- **مغایرت شمارش تست برطرف و ثبت شد**: ادعای «+79 (37+5+20+17)» در کامیت 287f349 اضافه-شمارش بود. سنجش عینی با `pytest --collect-only` روی هر دو SHA دقیق: پایه `7a41563` = 3,232 جمع‌آوری (3,231 passed + 1 skipped)، کاندید `1d5d5621` = 3,304 جمع‌آوری (3,303 passed + 1 skipped)؛ **افزودهٔ واقعی = 72 (compose 36 + فرانت 5 + liquidity 17 + line-PIT 14)، حذفی/تغییرنامی/deselect = 0**؛ معادله: 3,231 + 72 = 3,303 ✓. شمارش‌های passed ثبت‌شده از ابتدا صحیح بودند؛ فقط عدد نثر «79» اشتباه بود.
+
+### Added
+- `backend/tests/test_fundamental_line_pit.py` +۶ تست (دو دورهٔ گزارشگری برای یک metric، restatement فقط در یک دوره با زنجیرهٔ مستقل، جداسازی conflict از دورهٔ سالم، شمارش/ترتیب قطعی، رد cutoff بدون timezone حتی با fact-set خالی، فروپاشی صریح سطح-خط).
+- `backend/tests/test_production_env_template.py` (۶ تست).
+- باتری کامل روی درخت نهایی پس از اصلاح: **3315 passed / 1 skipped / 0 failed** (3,303 کاندید ممیزی‌شده + 12 تست جدید، صفر رگرسیون).
+
+### Gates (unchanged)
+- `AI2_ENABLED=0` / `SCHEDULER_ENABLED=0` / `verified=False ⇒ SYNTHETIC_OR_PAPER` / بدون promo خودکار فیلتر / بدون فعال‌سازی production / بدون merge به main (پذیرش مالک لازم است).
+
+## [2026-11-15] WEB RC1 — انشعاب release/web-rc1: پیاده‌سازی additive filter-compose (D-O2) + بستن گپ‌های P2 + مهندسی انتشار
+
+### Added
+- موتور `backend/app/engines/filter_compose.py`: کاتالوگ ۸ فیلتر مستند با برچسب منشأ (۴کلاسه) + rationale؛ شمارش تطبیق عطفی؛ رتبه‌بندی تعداد تطبیق؛ حالت رانتی ≥۲؛ افشای صادق خطا و degenerate؛ فقط-خواندنی روی کش ردیف‌ها.
+- `backend/app/engines/golden_set_comparison.py`: متریک‌های هم‌پوشانی overlap-only با برچسب اجباری `OVERLAP_ONLY_NO_SUPERIORITY_CLAIM` و `NOT_MEASURED`.
+- `backend/app/domain/liquidity_pinning.py` (P2): pin کردن نقدشوندگی ارزشی به جلسهٔ مشاهده + مقایسهٔ حجمی با حساب corporate-actions موجود + دو تاریخ صریح (price_date/query_date).
+- `backend/app/domain/fundamental_line_pit.py` (per-line PIT): حل خط-به-خط در cutoff صریح، زنجیرهٔ restatement، ظاهرسازی CONFLICTING_SOURCES و NOT_AVAILABLE.
+- API: `GET /api/filter/compose/presets` و `POST /api/filter/compose` (400 سمت-موتور؛ data_trust passthrough).
+- پنل «تحلیل چندبعدی» در تب فیلتر + sw v3-0-21؛ قالب `.env.production.example` (فقط placeholder)؛ راهنمای نصب/بهره‌بردار فارسی + یادداشت انتشار RC1.
+- ۷۹ تست جدید (compose 37 + فرانت 5 + liquidity 20 + line-PIT 17)؛ باتری کامل 3303/1s/0f.
+
+### Changed
+- `filter_dsl.py` additive runtime-field registry (`market_*`، فقط-عددی، ≤۳۲، بدون تغییر نحو؛ DSL suite بدون تغییر).
+- `windows-installer.yml` تریگر pull_request (هم‌ترازی)؛ هر سه workflow فیلتر push با `release/**`.
+- counter-pin‌های sw در ۸ فایل تست (v3-0-20 → v3-0-21، ثبت‌شده).
+
+### Honesty
+- کامیت‌های گم‌شدهٔ workstream (97da840/4ce812e) بازیافت‌نشده می‌مانند؛ هیچ کدی از حافظه بازسازی نشد؛ هیچ ادعای برابری/برتری با مرجع ثبت نشد.
+- نصب‌کنندهٔ ویندوز امضانشده است؛ Docker build فقط از مسیر CI روی SHA دقیق؛ PR انشعاب نیازمند توکن مجاز مالک.
+
 ## [2026-11-14] CLOSURE — e6a9238 چهار/چهار سبز + تحویل بسته شواهد P0 + وضعیت rerun و شفافیت فرایند مجوز
 
 ### Verified (CI truth روی SHA دقیق e6a9238)
