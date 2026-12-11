@@ -23,6 +23,11 @@ export class ExcellentChart {
     this.volumeProfileOverlay = null;
     this.srLines = [];
     this.srEnabled = false;
+    // EXEC-2026-12-11 D-02: the /api/symbol/{s}/full snapshot endpoint is
+    // Tehran-exchange only. Callers charting non-TSE instruments (forex/metals)
+    // set this to false so no polling request is ever issued (it 404'd every 10 s).
+    this.realtimeEnabled = true;
+    this._realtimeTimer = null;
   }
 
   /** حمایت/مقاومت خودکار (ایده ۴.۱) */
@@ -185,9 +190,17 @@ export class ExcellentChart {
   }
 
   setupRealtime() {
-    setInterval(async () => {
+    if (this._realtimeTimer) clearInterval(this._realtimeTimer);
+    this._realtimeTimer = setInterval(async () => {
+      // EXEC-2026-12-11 D-02: no request for non-TSE charts, hidden pages or
+      // detached/hidden containers; non-2xx answers are ignored (never parsed as data).
+      if (this.realtimeEnabled === false || document.hidden) return;
+      const el = document.getElementById(this.containerId);
+      if (!el || el.offsetParent === null) return;
       try {
-        const res = await fetch(`/api/symbol/${encodeURIComponent(this.symbol)}/full`).then(r=>r.json());
+        const resp = await fetch(`/api/symbol/${encodeURIComponent(this.symbol)}/full`);
+        if (!resp.ok) return;
+        const res = await resp.json();
         if (res && res.snapshot) {
           const last = res.snapshot;
           const now = Math.floor(Date.now() / 60) * 60;

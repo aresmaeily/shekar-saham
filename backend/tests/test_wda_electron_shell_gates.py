@@ -263,8 +263,12 @@ def test_embedded_runtime_local_dependency_bundle_offline_first_launch():
     assert "--only-binary=:all:" in WORKFLOW_INSTALLER
     assert "--target electron/resources/site-packages" in WORKFLOW_INSTALLER
     assert "--python-version 3.12" in WORKFLOW_INSTALLER
-    for pkg in ("fastapi", "uvicorn", "pydantic", "numpy", "orjson", "httpx", "tzdata"):
+    # COUNTER-PIN BUMP (recorded, EXEC-2026-12-11 SEC-01): orjson left the pinned
+    # requirements (unfixed PYSEC-2026-4403/4405/4406) — it is no longer bundled,
+    # so the completeness list drops it; strengthened: it must also be ABSENT.
+    for pkg in ("fastapi", "uvicorn", "pydantic", "numpy", "httpx", "tzdata"):
         assert f"'{pkg}'" in WORKFLOW_INSTALLER, pkg
+    assert "orjson" not in WORKFLOW_INSTALLER
     assert "site_packages_files_bundled=" in WORKFLOW_INSTALLER
 
 

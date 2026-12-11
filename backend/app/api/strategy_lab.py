@@ -51,9 +51,10 @@ import dataclasses
 import io
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-import orjson
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
+
+from app.core.json_export import dumps_bytes  # EXEC-2026-12-11 SEC-01: orjson removed (unfixed CVEs)
 
 from app.engines.backtest_optimizer import (
     Objective,
@@ -765,7 +766,7 @@ async def export_backtest(body: ExportBody) -> Response:
     digest8 = str(payload.get("result_digest") or "")[:8] or "nodigest"
     if body.format == "json":
         return Response(
-            content=orjson.dumps(payload),
+            content=dumps_bytes(payload),
             media_type="application/json",
             headers={"Content-Disposition": f'attachment; filename="backtest-report-{digest8}.json"'},
         )
@@ -901,7 +902,7 @@ async def export_optimize(body: OptimizeExportBody) -> Response:
     payload = _optimize_payload(body)
     if body.format == "json":
         return Response(
-            content=orjson.dumps(payload),
+            content=dumps_bytes(payload),
             media_type="application/json",
             headers={"Content-Disposition": f'attachment; filename="optimize-report-{str(payload.get("reproducibility_digest"))[:8] or "nodigest"}.json"'},
         )
@@ -930,7 +931,7 @@ async def export_walkforward(body: WalkForwardExportBody) -> Response:
     payload = _walkforward_payload(body)
     if body.format == "json":
         return Response(
-            content=orjson.dumps(payload),
+            content=dumps_bytes(payload),
             media_type="application/json",
             headers={"Content-Disposition": f'attachment; filename="walkforward-report-{str(payload.get("reproducibility_digest"))[:8] or "nodigest"}.json"'},
         )

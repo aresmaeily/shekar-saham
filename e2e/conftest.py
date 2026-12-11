@@ -25,9 +25,18 @@ BASE_URL = os.environ.get("RADAR_E2E_BASE_URL", "http://127.0.0.1:8000")
 TIMEOUT_MS = int(os.environ.get("RADAR_E2E_TIMEOUT_MS", "15000"))
 
 
+def loopback_open(url: str, timeout: float = 10):
+    """Open ``url`` WITHOUT any ambient proxy (EXEC-2026-12-11 D-04)."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=timeout)
+
+
 def _reachable(url: str) -> bool:
+    # EXEC-2026-12-11 D-04: the loopback probe must never go through an ambient
+    # HTTP(S)_PROXY — on a proxied host the old urlopen() made the whole suite
+    # SKIP against a server that was actually up (silent loss of E2E coverage).
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(url, timeout=5) as resp:
+        with opener.open(url, timeout=5) as resp:
             return resp.status < 500
     except Exception:
         return False
@@ -46,7 +55,8 @@ def base_url() -> str:
 
 @pytest.fixture(scope="session")
 def api_version(base_url: str) -> str:
-    with urllib.request.urlopen(base_url + "/api/health", timeout=10) as resp:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(base_url + "/api/health", timeout=10) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     ver = data.get("version")
     assert ver, f"/api/health returned no version: {data}"
@@ -56,7 +66,7 @@ def api_version(base_url: str) -> str:
 @pytest.fixture(scope="session")
 def browser():
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(headless=True, args=["--no-proxy-server"])  # D-04: loopback only
         yield browser
         browser.close()
 

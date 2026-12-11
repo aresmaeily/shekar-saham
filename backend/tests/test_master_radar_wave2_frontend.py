@@ -200,7 +200,8 @@ def test_sw_precache_includes_wave2_modules_and_bumped():
     # COUNTER-PIN BUMP (recorded, STAGE-3 REDESIGN 2026-11-08): v3-0-19 -> v3-0-20 —
     # tokens.css added to precache + design-system rewrite (grouped nav, SVG sprite,
     # skeleton/empty states, unified light/dark themes); WAVE-2 module assertions unchanged.
-    assert "radar-bourse-static-v3-0-20" in sw
+    # COUNTER-PIN BUMP (recorded, EXEC-2026-12-11): v3-0-20 -> v3-0-21 — CSP inline-handler removal (D-01) + TSE-only realtime poll guard (D-02) + mobile overflow containment (D-03); zero assertions weakened
+    assert "radar-bourse-static-v3-0-21" in sw
     assert "radar-bourse-static-v3-0-9" not in sw
     for name in WAVE2_MODULE_NAMES:
         assert f"/static/js/modules/render/{name}" in sw
