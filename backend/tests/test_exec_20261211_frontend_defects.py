@@ -53,8 +53,9 @@ def test_csp_compliant_replacements_are_wired():
     sym = _read(FRONTEND / "symbol.html")
     assert 'id="btnExcellentReload"' in idx
     assert 'getElementById("btnExcellentReload")?.addEventListener("click"' in main
-    assert "data-open-symbol" in data and 'closest("a[data-open-symbol]")' in data
-    assert "ev.stopPropagation()" in data
+    assert "data-open-symbol" in data
+    # no document-level capture listener swallowing clicks (Agent 6 note)
+    assert "__radarOpenSymbolBound" not in data
     assert '<a class="btn ghost" id="btnBack" href="/">' in sym
 
 
@@ -96,3 +97,12 @@ def test_tab_sweep_covers_every_declared_tab():
     assert 're.findall(r\'data-tab="([a-z0-9_-]+)"\'' in sweep
     assert "(1440, 900)" in sweep and "(390, 844)" in sweep
     assert "overflow > 1" in sweep
+    # paced under the app's own 150/min limiter; the limiter is never disabled for E2E
+    assert "RATE_BUDGET_PER_MIN = 110" in sweep and "_pace(stamps)" in sweep
+    assert "RATE_LIMIT_ENABLED" not in sweep
+
+
+def test_row_handlers_ignore_link_clicks():
+    """The ↗ link needs no stopPropagation because row handlers skip anchors/buttons."""
+    js = "\n".join(p.read_text(encoding="utf-8") for p in (FRONTEND / "js").rglob("*.js") if "vendor" not in p.parts)
+    assert re.search(r"closest\(\s*[\"'][^\"']*\ba\b[^\"']*[\"']\s*\)", js), "expected a row-click guard that ignores <a>"

@@ -1,0 +1,5 @@
+#!/bin/sh
+# EXEC-2026-12-11 — before-commit lifecycle hook (enable: git config core.hooksPath .githooks)
+# Protected paths, credential material, closed gate defaults, immutable owner sources, pyflakes.
+PY="${PYTHON:-python3}"
+exec "$PY" "$(git rev-parse --show-toplevel)/scripts/exec_guard.py" pre-commit

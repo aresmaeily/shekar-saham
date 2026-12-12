@@ -1,0 +1,321 @@
+{
+ "repository": "aresmaeily/shekar-saham",
+ "branch": "exec/six-agent-2026-12-11",
+ "base_sha": "7a41563968dc5ac5d57f5f3d7ac3a674e735ee58",
+ "head_sha": "3808ef8208554d3732b0e2f504e064ee4419e42b",
+ "policy_version": "EXEC-GUARD-1.1.0 (2026-12-11, Agent 6 G1-G7 fixes)",
+ "stage": "EXEC-2026-12-11",
+ "declared_complete": false,
+ "gates": {
+  "AI2_ENABLED": "0",
+  "SCHEDULER_ENABLED": "0",
+  "verified": "False",
+  "trust": "SYNTHETIC_OR_PAPER",
+  "live_data": "disabled",
+  "broker": "disabled",
+  "notifications": "disabled",
+  "llm_provider": "disabled"
+ },
+ "resume_point": "Read HANDOFF.md; verify branch against GitHub; push or apply patch; record exact-SHA CI; then T-P1..AI7 starting with P1",
+ "agents": {
+  "A1": "orchestrator",
+  "A2": "auditor",
+  "A3": "data",
+  "A4": "quant-ai",
+  "A5": "engineer",
+  "A6": "qa-security"
+ },
+ "tasks": [
+  {
+   "id": "T-0C-01",
+   "phase": "P0-C",
+   "requirement": "§13.1-2 repo identity, permissions, main SHA",
+   "owner_agent": "A2",
+   "reviewer": "A1",
+   "status": "RUNTIME_VERIFIED",
+   "evidence": "GitHub API 2026-12-11: main=7a41563968dc5ac5d57f5f3d7ac3a674e735ee58; connector login aresmaeily2 permissions pull-only (push=false)",
+   "next_action": "—"
+  },
+  {
+   "id": "T-0C-02",
+   "phase": "P0-C",
+   "requirement": "§13.4 branches/PRs/workflows/releases inventory",
+   "owner_agent": "A2",
+   "reviewer": "A1",
+   "status": "RUNTIME_VERIFIED",
+   "evidence": "branches main, release/web-rc1=84576ce (7 ahead of main, 0 behind), v0/repository-access-verification-b6f5622a=9b30cbd; PR#2 open/unmerged untouched; release v3.0.0 targets 91ba473; BASELINE_AUDIT.md",
+   "next_action": "—"
+  },
+  {
+   "id": "T-0C-03",
+   "phase": "P0-C",
+   "requirement": "§2 Issue #1 + owner comment 2026-11-08 reconciliation",
+   "owner_agent": "A2",
+   "reviewer": "A1",
+   "status": "INTEGRATION_VERIFIED",
+   "evidence": "AI3 plan currency header, STATUS/INDEX, install guide+manifest (2e6d0fb artifact) verified present at baseline; ROADMAP.md linkage (comment item 4) was still open -> closed additively this stage",
+   "next_action": "Owner review of ROADMAP.md currency section"
+  },
+  {
+   "id": "T-0C-04",
+   "phase": "P0-C",
+   "requirement": "§3-4 six-agent registry and contracts",
+   "owner_agent": "A1",
+   "reviewer": "A2",
+   "status": "IMPLEMENTED",
+   "evidence": "docs/execution/AGENT_REGISTRY.md + AGENTS.md",
+   "next_action": "Keep registry current each stage"
+  },
+  {
+   "id": "T-0C-05",
+   "phase": "P0-C",
+   "requirement": "§5.3 lifecycle hooks (pre-commit, pre-push, termination guard)",
+   "owner_agent": "A5",
+   "reviewer": "A6",
+   "status": "TESTED",
+   "evidence": "scripts/exec_guard.py + .githooks/*; backend/tests/test_exec_guard.py; hooks executed on this branch's commits (HANDOFF.md §hooks); executed: pre-commit PASS on 3808ef8; refusal probes data/shekar.db REFUSED and push->main REFUSED; guard crash on binary blob found by execution, fixed + pinned (test_pre_commit_is_binary_safe_and_refuses_data_store); Agent 6 rejected v1.0 (G1-G7: gate check read worktree, pyflakes/secret false positives) -> v1.1 fixes + 4 regression tests",
+   "next_action": "Owner/devs: git config core.hooksPath .githooks"
+  },
+  {
+   "id": "T-0C-06",
+   "phase": "P0-C",
+   "requirement": "§7 P0-C requirement traceability to owner roadmap",
+   "owner_agent": "A2",
+   "reviewer": "A1",
+   "status": "IN_PROGRESS",
+   "evidence": "REQUIREMENT_TRACEABILITY.md maps phases to existing requirement/capability matrices; per-requirement re-derivation not repeated this stage",
+   "next_action": "Re-derive each 02_EXECUTION_ROADMAP row against HEAD with a test reference"
+  },
+  {
+   "id": "T-0V-01",
+   "phase": "P0-V",
+   "requirement": "Backend battery at baseline",
+   "owner_agent": "A6",
+   "reviewer": "A2",
+   "status": "RUNTIME_VERIFIED",
+   "evidence": "3231 passed / 1 skipped / 0 failed (80.9 s, Linux py3.12.16, local) at 7a41563968dc5ac5d57f5f3d7ac3a674e735ee58",
+   "next_action": "—"
+  },
+  {
+   "id": "T-0V-02",
+   "phase": "P0-V",
+   "requirement": "Browser E2E suite at baseline",
+   "owner_agent": "A6",
+   "reviewer": "A2",
+   "status": "RUNTIME_VERIFIED",
+   "evidence": "e2e 7/7 real headless Chromium against uvicorn DATA_SOURCE=mock (local); first attempt 7 SKIPPED -> root cause D-04",
+   "next_action": "—"
+  },
+  {
+   "id": "T-0V-03",
+   "phase": "P0-V",
+   "requirement": "Real-browser sweep of all 32 tabs (desktop/tablet/mobile)",
+   "owner_agent": "A6",
+   "reviewer": "A2",
+   "status": "RUNTIME_VERIFIED",
+   "evidence": "baseline: 8 console-error tab-views, 2 HTTP-404 tab-views, 8 mobile overflow tabs (D-01..D-03); after fixes 96/96 tab-views clean (scripts/browser_sweep.py)",
+   "next_action": "—"
+  },
+  {
+   "id": "T-0V-04",
+   "phase": "P0-V",
+   "requirement": "Dependency audit (pip-audit)",
+   "owner_agent": "A6",
+   "reviewer": "A2",
+   "status": "RUNTIME_VERIFIED",
+   "evidence": "baseline: orjson 3.11.9 PYSEC-2026-4403/4405/4406 (no fixed release, 3.13.0 also affected) -> SEC-01; branch: No known vulnerabilities",
+   "next_action": "—"
+  },
+  {
+   "id": "T-0V-05",
+   "phase": "P0-V",
+   "requirement": "Docker build",
+   "owner_agent": "A5",
+   "reviewer": "A6",
+   "status": "BLOCKED",
+   "evidence": "CI build-docker SUCCESS at baseline (run 43565027117 job 132357188351); no Docker daemon in this execution environment",
+   "next_action": "Re-run on CI at the pushed branch SHA",
+   "blocker": "No Docker in execution sandbox; needs CI on pushed SHA (push access)"
+  },
+  {
+   "id": "T-0V-06",
+   "phase": "P0-V",
+   "requirement": "Electron/Windows validation + installer",
+   "owner_agent": "A5",
+   "reviewer": "A6",
+   "status": "BLOCKED",
+   "evidence": "CI at baseline: windows-validation SUCCESS run 43565027096 job 132356860572; build-installer SUCCESS run 43565027016 job 132356860334; artifact 14102072416 114,512,999 B digest sha256:6d81486…5dc10 EXPIRES 2026-12-14",
+   "next_action": "Exact-SHA CI on branch after push",
+   "blocker": "No Windows host here; CI needs push access"
+  },
+  {
+   "id": "T-0V-07",
+   "phase": "P0-V",
+   "requirement": "Exact-SHA CI for this branch's commits",
+   "owner_agent": "A1",
+   "reviewer": "A6",
+   "status": "BLOCKED",
+   "evidence": "none yet — nothing pushed",
+   "next_action": "Push branch, record 4 required checks by run/job id",
+   "blocker": "Connected GitHub account aresmaeily2 has pull-only on aresmaeily/shekar-saham"
+  },
+  {
+   "id": "T-FIX-D01",
+   "phase": "P0-V fix",
+   "requirement": "CSP-refused inline event handlers (dead ↗ stopPropagation, dead reload, symbol back)",
+   "owner_agent": "A5",
+   "reviewer": "A6",
+   "status": "RUNTIME_VERIFIED",
+   "evidence": "frontend/index.html, symbol.html, js/tabs/data.js, js/main.js; tests/test_exec_20261211_frontend_defects.py; sweep 0 console errors",
+   "next_action": "CI on pushed SHA"
+  },
+  {
+   "id": "T-FIX-D02",
+   "phase": "P0-V fix",
+   "requirement": "Forex chart polled TSE-only /api/symbol/XAUUSD/full (404 every 10 s, unbounded interval)",
+   "owner_agent": "A5",
+   "reviewer": "A6",
+   "status": "RUNTIME_VERIFIED",
+   "evidence": "tradingview_excellent.js realtimeEnabled/visibility/resp.ok/clearInterval; forex.js opt-out; sweep 0 HTTP failures",
+   "next_action": "CI on pushed SHA"
+  },
+  {
+   "id": "T-FIX-D03",
+   "phase": "P0-V fix",
+   "requirement": "Mobile/tablet horizontal overflow up to 582 px on 8 tabs",
+   "owner_agent": "A5",
+   "reviewer": "A6",
+   "status": "RUNTIME_VERIFIED",
+   "evidence": "css/app.css @media(max-width:768px) containment; sweep 0 overflow at 390/768/1440",
+   "next_action": "Owner visual check on a phone"
+  },
+  {
+   "id": "T-FIX-D04",
+   "phase": "P0-V fix",
+   "requirement": "E2E suite silently skipped behind an ambient HTTP proxy",
+   "owner_agent": "A5",
+   "reviewer": "A6",
+   "status": "RUNTIME_VERIFIED",
+   "evidence": "e2e/conftest.py loopback_open + --no-proxy-server; full e2e 9/9 with rate limiter ON, 0x429 (sweep paced under 150/min after Agent 6 finding D1)",
+   "next_action": "—"
+  },
+  {
+   "id": "T-SEC-01",
+   "phase": "P0-V fix",
+   "requirement": "Remove orjson (unfixed CVEs) from runtime + installer bundle",
+   "owner_agent": "A5",
+   "reviewer": "A6",
+   "status": "TESTED",
+   "evidence": "app/core/json_export.py; strategy_lab.py 3 call sites; requirements.txt; windows-installer.yml lists; counter-pin bump test_wda_electron_shell_gates.py; tests/test_exec_20261211_sec01_json_export.py; battery green with orjson UNINSTALLED",
+   "next_action": "Windows build-installer on pushed SHA proves bundle without orjson"
+  },
+  {
+   "id": "T-E2E-01",
+   "phase": "P0-V",
+   "requirement": "Feature test: every tab opens clean in a real browser",
+   "owner_agent": "A6",
+   "reviewer": "A2",
+   "status": "RUNTIME_VERIFIED",
+   "evidence": "e2e/test_tab_sweep.py paced (RATE_BUDGET_PER_MIN=110), limiter never disabled; Agent 6 independent: backend 3243/1/0 at 3808ef8, sweep 96/96 clean, exports 6/6 valid JSON",
+   "next_action": "Runs in windows-validation W6 after push"
+  },
+  {
+   "id": "T-P1..AI7",
+   "phase": "P1..AI-7",
+   "requirement": "Phase-by-phase re-verification of P1, P2, P3, G2, P4-P6, AI-1..AI-7 against HEAD",
+   "owner_agent": "A1",
+   "reviewer": "A2",
+   "status": "NOT_STARTED",
+   "evidence": "prior stage records claim these surfaces are implemented and tested (battery reproduced 3231/1/0); requirement-level re-derivation not done this stage",
+   "next_action": "Next stage: one phase per session, starting P1 vertical slice"
+  },
+  {
+   "id": "T-OG-G2",
+   "phase": "G2/AI-2",
+   "requirement": "Real-data AI-2 execution",
+   "owner_agent": "A1",
+   "reviewer": "A6",
+   "status": "OWNER_GATED",
+   "evidence": "G2_GATE_STATE.json verdict PASSED does not authorize AI-2; AI2_ENABLED=0",
+   "next_action": "Owner acceptance + D-A2-1..7 decisions",
+   "blocker": "G2 owner acceptance; AI2_ENABLED stays 0"
+  },
+  {
+   "id": "T-OG-PROV",
+   "phase": "AI-MA",
+   "requirement": "LLM provider activation for AI-MA specialists",
+   "owner_agent": "A1",
+   "reviewer": "A6",
+   "status": "OWNER_GATED",
+   "evidence": "P-1..P-10 packet exists; no provider active",
+   "next_action": "Owner decisions P-1..P-10 + secret in secret manager",
+   "blocker": "Provider/terms/secret not provisioned"
+  },
+  {
+   "id": "T-OG-LIVE",
+   "phase": "P1/AI-6",
+   "requirement": "Live market source admission (R-3/R-7, Two-Key)",
+   "owner_agent": "A3",
+   "reviewer": "A6",
+   "status": "OWNER_GATED",
+   "evidence": "kill switches engaged; DECLARED-SOURCES are policy, not retrieval",
+   "next_action": "Two-Key authorization + entitlement",
+   "blocker": "R-3/R-7 Two-Key"
+  },
+  {
+   "id": "T-OG-SCHED",
+   "phase": "AI-5/AI-7",
+   "requirement": "Recurring scheduler / AI-7 audit (OA-4)",
+   "owner_agent": "A1",
+   "reviewer": "A6",
+   "status": "OWNER_GATED",
+   "evidence": "SCHEDULER_ENABLED=0",
+   "next_action": "Separate owner act on owner device",
+   "blocker": "Owner act"
+  },
+  {
+   "id": "T-OG-DEVICE",
+   "phase": "R-1/R-2",
+   "requirement": "Install/upgrade/rollback/uninstall on owner Windows device; signing",
+   "owner_agent": "A5",
+   "reviewer": "A6",
+   "status": "OWNER_GATED",
+   "evidence": "installer UNSIGNED; CI build != device install",
+   "next_action": "Owner runs OWNER_WINDOWS_INSTALL_GUIDE_FA on the device",
+   "blocker": "Owner device + signing material"
+  },
+  {
+   "id": "T-OG-RULES",
+   "phase": "CI",
+   "requirement": "Branch ruleset on main (4 required checks, no force-push)",
+   "owner_agent": "A1",
+   "reviewer": "A2",
+   "status": "OWNER_GATED",
+   "evidence": "rulesets empty per prior record; this token cannot read/admin",
+   "next_action": "Owner sets ruleset with admin rights",
+   "blocker": "Administration permission"
+  },
+  {
+   "id": "T-OG-VERCEL",
+   "phase": "Release",
+   "requirement": "Vercel status failure (non-gating; architecture mismatch)",
+   "owner_agent": "A1",
+   "reviewer": "A2",
+   "status": "OWNER_GATED",
+   "evidence": "Vercel=failure at 7a41563968dc5ac5d57f5f3d7ac3a674e735ee58 deployment dpl_4gWDoAbp6LqvoxKaQHpvb9h4Nn2w",
+   "next_action": "Owner disconnects vercel[bot] or provides staging host",
+   "blocker": "Owner Vercel account"
+  },
+  {
+   "id": "T-OG-PUSH",
+   "phase": "Release",
+   "requirement": "Write access for this engineering stage",
+   "owner_agent": "A1",
+   "reviewer": "A2",
+   "status": "OWNER_GATED",
+   "evidence": "branch exec/six-agent-2026-12-11 exists locally + patch bundle delivered",
+   "next_action": "Owner grants push (install Hark GitHub App on aresmaeily or add aresmaeily2 as collaborator) or applies the patch",
+   "blocker": "No push permission"
+  }
+ ]
+}

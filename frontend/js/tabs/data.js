@@ -23,15 +23,10 @@ const addBtn = (r) =>
 const openBtn = (r) =>
   `<a class="btn tiny" href="/symbol?s=${encodeURIComponent(r.symbol)}" data-open-symbol="1">↗</a>`;
 // EXEC-2026-12-11 D-01: the old inline click attribute (event.stopPropagation) was
-// refused by the CSP (script-src 'self'), so a click on ↗ ALSO fired the row
-// handler. Same behavior, CSP-compliant: one capture-phase delegated listener.
-if (typeof document !== "undefined" && !document.__radarOpenSymbolBound) {
-  document.__radarOpenSymbolBound = true;
-  document.addEventListener("click", (ev) => {
-    const a = ev.target instanceof Element ? ev.target.closest("a[data-open-symbol]") : null;
-    if (a) ev.stopPropagation();
-  }, true);
-}
+// refused by the CSP (script-src 'self') and therefore never ran. No replacement
+// listener is needed: the row click handlers already ignore clicks on links and
+// buttons (Agent 6 review: a document-level capture stopPropagation would also
+// swallow unrelated document listeners, e.g. closing the nav dropdown).
 
 /* ----------------------------- تب: شکار ورود -----------------------------
  * WAVE-AB2 (2026-11-08): فیلترهای «فقط منفی / بنیادی خوب / حداقل امتیاز» که
