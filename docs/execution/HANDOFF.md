@@ -3,7 +3,7 @@
 **Repository (canonical):** `aresmaeily/shekar-saham` (id 1319630577). `Hhh1370/radar-bourse` is a different repository with unrelated history — never a patch target (BASELINE_AUDIT.md §2026-12-14).
 **Branch:** `exec/six-agent-2026-12-11` — local only, **NOT pushed, NOT merged** (connector `aresmaeily2` is pull-only).
 **Base:** `7a41563968dc5ac5d57f5f3d7ac3a674e735ee58` (origin/main, unchanged since 2026-11-14).
-**Commits on base:** `3808ef8` (D-01..D-04, SEC-01) → `920dbc0` (2026-12-11 records, guard 1.1.0) → `5d74439` (guard 1.2.0, D-05) → `2acb0e2` (guard 1.3.0) → `bf95936` (guard 1.4.0 + records) → code commit with guard 1.5.0 (+ records lagging by that commit) → records-only commit (the branch head; its SHA is in the delivery manifest). `EXECUTION_STATE.head_sha` = last code commit.
+**Commits on base:** `3808ef8` (D-01..D-04, SEC-01) → `920dbc0` (2026-12-11 records, guard 1.1.0) → `5d74439` (guard 1.2.0, D-05) → `2acb0e2` (guard 1.3.0) → `bf95936` (guard 1.4.0 + records) → `3861f433b6b4f526fd7e291bd6bc597d3d1b33ce` (guard 1.5.0 + records lagging by that commit) → records-only commit(s) (the branch head; SHA in the delivery manifest). `EXECUTION_STATE.head_sha` = last code commit.
 
 ## Done this stage (evidence: TASK_REGISTRY.md, local evidence bundle EXEC-2026-12-14)
 - Repository identity reconciled (T-0C-01).

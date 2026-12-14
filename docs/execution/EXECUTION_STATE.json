@@ -2,7 +2,7 @@
  "repository": "aresmaeily/shekar-saham",
  "branch": "exec/six-agent-2026-12-11",
  "base_sha": "7a41563968dc5ac5d57f5f3d7ac3a674e735ee58",
- "head_sha": "bf95936216c7fdc6246943919dd15c31043f6c86",
+ "head_sha": "3861f433b6b4f526fd7e291bd6bc597d3d1b33ce",
  "policy_version": "EXEC-GUARD-1.5.0 (2026-12-14, independent-QA round-4 NEW-R4 fixes)",
  "stage": "EXEC-2026-12-14",
  "declared_complete": false,
@@ -442,11 +442,11 @@
    "phase": "P0-C",
    "requirement": "EXEC-GUARD-1.5.0 (round-4 minimum list) + CI records check on PR head only",
    "status": "TESTED",
-   "code_commit": "bf95936216c7fdc6246943919dd15c31043f6c86",
+   "code_commit": "3861f433b6b4f526fd7e291bd6bc597d3d1b33ce",
    "test_command": "python -m pytest backend/tests/test_exec_guard.py -q (root and backend/); exec_guard.py range 7a41563..HEAD; exec_guard.py handoff",
    "test_result": "see HANDOFF (local, clean checkout)",
    "evidence": "docs/execution/QA_GUARD_INDEPENDENT_ROUND4_2026-12-14.md (round-4 findings addressed); round-5 independent QA NOT RUN this stage",
-   "validation": "IND-QA: NOT RUN for 1.5.0 (rounds 1-4 rejected 1.1.0-1.4.0)",
+   "validation": "IND-QA: PENDING (round 5 running on this head)",
    "next_action": "Independent QA round 5 on the delivered head; then CI step 'Execution guard' on the pushed SHA",
    "owner_agent": "LEAD"
   }
