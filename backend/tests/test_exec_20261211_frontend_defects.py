@@ -95,11 +95,34 @@ def test_e2e_probe_bypasses_ambient_proxy():
 def test_tab_sweep_covers_every_declared_tab():
     sweep = _read(ROOT / "e2e" / "test_tab_sweep.py")
     assert 're.findall(r\'data-tab="([a-z0-9_-]+)"\'' in sweep
-    assert "(1440, 900)" in sweep and "(390, 844)" in sweep
+    assert "(1440, 900)" in sweep and "(768, 1024)" in sweep and "(390, 844)" in sweep
     assert "overflow > 1" in sweep
-    # paced under the app's own 150/min limiter; the limiter is never disabled for E2E
-    assert "RATE_BUDGET_PER_MIN = 110" in sweep and "_pace(stamps)" in sweep
+    # COUNTER-PIN (EXEC-2026-12-14 D-05): the 2026-12-11 pin required the general-bucket-only
+    # pacer (RATE_BUDGET_PER_MIN = 110 / _pace(stamps)); a clean-checkout rerun at 920dbc0 drew
+    # 22 x HTTP 429 on HEAVY per-path buckets (e2e 8/9). Pacing now models every limiter bucket
+    # (e2e/rate_pacing.py, prefixes read from rate_limiter.py); the limiter is never disabled.
+    assert "_MODEL.pace()" in sweep and "_MODEL.record_url(r.url)" in sweep and "_MODEL.cooldown()" in sweep
     assert "RATE_LIMIT_ENABLED" not in sweep
+    pacing = _read(ROOT / "e2e" / "rate_pacing.py")
+    assert "heavy_paths" in pacing and "sensitive_paths" in pacing and "RATE_LIMIT_ENABLED" not in pacing
+    tool = _read(ROOT / "scripts" / "browser_sweep.py")
+    assert 'default="desktop,tablet,mobile"' in tool and '"with_http_failures", "with_overflow"' in tool
+
+
+def test_D05_pacing_model_matches_real_limiter():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rate_pacing", ROOT / "e2e" / "rate_pacing.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)  # type: ignore[union-attr]
+    heavy, sensitive = m._limiter_paths()
+    assert "/api/fundamentals" in heavy and "/api/confluence" in heavy and "/api/portfolio" in sensitive
+    assert m.HEAVY_MAX < 25 and m.SENSITIVE_MAX < 15 and m.GENERAL_MAX < 150
+    lm = m.LimiterModel()
+    for _ in range(m.HEAVY_MAX):
+        lm.record_url("http://127.0.0.1:8000/api/fundamentals?limit=120")
+    lm.record_url("http://127.0.0.1:8000/static/app.css")  # exempt, not counted
+    assert len(lm.buckets["heavy:/api/fundamentals"]) == m.HEAVY_MAX and len(lm.buckets["gen"]) == m.HEAVY_MAX
+    assert lm._over() > 0  # the next tab must wait
 
 
 def test_row_handlers_ignore_link_clicks():

@@ -23,21 +23,11 @@ import re
 import sys
 import time
 import urllib.request
-from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RATE_BUDGET_PER_MIN = 110  # app limiter: 150/min per IP — stay below it like a human would
-
-
-def pace(stamps: deque) -> None:
-    while True:
-        now = time.monotonic()
-        while stamps and now - stamps[0] > 60:
-            stamps.popleft()
-        if len(stamps) < RATE_BUDGET_PER_MIN:
-            return
-        time.sleep(min(5.0, 60 - (now - stamps[0]) + 0.2))
+sys.path.insert(0, str(ROOT / "e2e"))
+from rate_pacing import LimiterModel  # noqa: E402  D-05: models the real limiter buckets
 
 
 VIEWPORTS = {"desktop": (1440, 900), "tablet": (768, 1024), "mobile": (390, 844)}
@@ -66,7 +56,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default=os.environ.get("RADAR_E2E_BASE_URL", "http://127.0.0.1:8000"))
     ap.add_argument("--out", default="evidence/sweep")
-    ap.add_argument("--viewports", default="desktop,mobile")
+    ap.add_argument("--viewports", default="desktop,tablet,mobile")
     ap.add_argument("--settle-ms", type=int, default=900)
     args = ap.parse_args()
     base = args.base.rstrip("/")
@@ -80,7 +70,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     tabs = tabs_from_index()
     results: list[dict] = []
-    stamps: deque = deque()
+    model = LimiterModel()
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--no-proxy-server"])
         for vp_name in args.viewports.split(","):
@@ -92,11 +82,11 @@ def main() -> int:
             page.on("pageerror", lambda e: buf["page"].append(str(e)))
             page.on("response", lambda r: buf["net"].append(f"{r.status} {r.url}") if r.status >= 400 else None)
             page.on("requestfailed", lambda r: buf["net"].append(f"FAILED {r.url} {r.failure}"))
-            page.on("request", lambda r: stamps.append(time.monotonic()))
+            page.on("request", lambda r: model.record_url(r.url))
             page.goto("/")
             page.wait_for_selector(".panel.active", timeout=20000)
             for tab in tabs:
-                pace(stamps)
+                model.pace()
                 for k in buf:
                     buf[k].clear()
                 t0 = time.perf_counter()
@@ -132,7 +122,8 @@ def main() -> int:
     }
     (out / "sweep.json").write_text(json.dumps({"summary": summary, "results": results}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=1))
-    bad = any(summary[k] for k in ("not_opened", "with_console_errors", "with_page_errors"))
+    # D-05: HTTP failures and overflow fail the sweep too (previously reported but exit 0)
+    bad = any(summary[k] for k in ("not_opened", "with_console_errors", "with_page_errors", "with_http_failures", "with_overflow"))
     return 1 if bad else 0
 
 

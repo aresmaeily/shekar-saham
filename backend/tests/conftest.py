@@ -31,6 +31,14 @@ Explicitly preserved:
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path as _Path
+
+# EXEC-2026-12-14 NEW-11: make `app` importable whatever the pytest cwd is
+# (repo root or backend/). Additive; changes no fixture or gate.
+_BACKEND = str(_Path(__file__).resolve().parents[1])
+if _BACKEND not in sys.path:
+    sys.path.insert(0, _BACKEND)
 
 # Must run before any test module imports the app (pytest imports conftest.py
 # first within the tests package).

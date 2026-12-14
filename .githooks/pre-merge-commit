@@ -1,0 +1,5 @@
+#!/bin/sh
+# EXEC-2026-12-14 NEW-12 — merges run the same staged-change checks as commits
+# (protected paths, owner sources, credential material, closed gates, pyflakes).
+PY="${PYTHON:-python3}"
+exec "$PY" "$(git rev-parse --show-toplevel)/scripts/exec_guard.py" pre-commit
