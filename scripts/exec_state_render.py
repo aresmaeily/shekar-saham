@@ -19,12 +19,15 @@ def main() -> int:
         "",
         "Status vocabulary: NOT_STARTED · IN_PROGRESS · IMPLEMENTED · TESTED · INTEGRATION_VERIFIED · RUNTIME_VERIFIED · OPERATIONALLY_VERIFIED · OWNER_GATED · BLOCKED · REJECTED. No completion percentage is computed (OA-8).",
         "",
-        "| ID | Phase | Requirement | Owner | Reviewer | Status | Test / evidence | Blocker | Next action |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "Acceptance levels are kept separate: implementation · local test · independent QA · exact-SHA CI · operational · owner approval.",
+        "",
+        "| ID | Phase | Requirement | Responsible | Validation | Status | Code commit | Test command | Result | Evidence | Blocker | Next action |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for t in st["tasks"]:
-        cells = [t["id"], t.get("phase", ""), t.get("requirement", ""), t["owner_agent"], t.get("reviewer", ""),
-                 f"**{t['status']}**", t.get("evidence", ""), t.get("blocker", ""), t.get("next_action", "")]
+        cells = [t["id"], t.get("phase", ""), t.get("requirement", ""), t["owner_agent"], t.get("validation", t.get("reviewer", "")),
+                 f"**{t['status']}**", t.get("code_commit", ""), t.get("test_command", ""), t.get("test_result", ""),
+                 t.get("evidence", ""), t.get("blocker", ""), t.get("next_action", "")]
         lines.append("| " + " | ".join(str(c).replace("|", "\\|").replace("\n", " ") for c in cells) + " |")
     (EX / "TASK_REGISTRY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"rendered {len(st['tasks'])} tasks")

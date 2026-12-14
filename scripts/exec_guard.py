@@ -24,12 +24,22 @@ Sub-commands (exit 0 = pass, 1 = refused, 2 = usage/environment error):
 It never opens a gate, never contacts the network, and never prints a secret
 value: every line it prints passes through ``redact()``.
 
-v1.2.0 (2026-12-14) closes the independent-QA findings NEW-01..NEW-12 against
-v1.1.0 (report: docs/execution/QA_GUARD_INDEPENDENT_2026-12-14.md).
+v1.2.0 closed independent-QA round 1 (NEW-01..12, docs/execution/QA_GUARD_INDEPENDENT_2026-12-14.md);
+v1.3.0 closes round 2 (R2-01..15, docs/execution/QA_GUARD_INDEPENDENT_ROUND2_2026-12-14.md): gates are
+now judged BEHAVIOURALLY — the changed tree's backend is imported in a clean subprocess (no ambient env,
+no .env) and the resolved Settings / trust context must be closed — in addition to the AST pin.
+
+Scope of "never prints a secret value": the documented key formats in SECRET_RULES (redact()) plus
+non-placeholder env-template values (never echoed). pyflakes source-line echoes are dropped. Split or
+encoded (base64) secrets are out of scope. Enforcement is client-side by design; CI re-runs `range`
+and `handoff` so a --no-verify push is still caught on the server-side check run.
 """
 from __future__ import annotations
 
 import ast
+import os
+import shutil
+import tempfile
 import json
 import re
 import subprocess
@@ -38,7 +48,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-POLICY_VERSION = "EXEC-GUARD-1.2.0 (2026-12-14, independent-QA NEW-01..NEW-12 fixes)"
+POLICY_VERSION = "EXEC-GUARD-1.3.0 (2026-12-14, independent-QA round-2 R2-01..R2-15 fixes)"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ZERO = re.compile(r"^0+$")
 
@@ -46,15 +56,17 @@ PROTECTED_REFS = {"refs/heads/main", "refs/heads/master", "refs/heads/release/we
 # case-insensitive (NEW-09); -journal / -wal / -shm for every sqlite family
 PROTECTED_PATH_PATTERNS = [
     re.compile(r"(^|/)\.env($|\.(?!(example|sample|template)$))", re.I),
+    re.compile(r"(^|/)(\.envrc|[^/]+\.env)$", re.I),
     re.compile(r"\.(pem|key|p12|pfx|jks|keystore)$", re.I),
-    re.compile(r"(^|/)data/.*\.(db|sqlite|sqlite3)(-wal|-shm|-journal)?$", re.I),
+    re.compile(r"(^|/)data/.*\.(db|sqlite|sqlite3)([-.][^/]*)?$", re.I),
+    re.compile(r"(^|/)data/.*\.(sql|dump|bak)(\.[^/]*)?$", re.I),
     re.compile(r"(^|/)data/backups/", re.I),
     re.compile(r"(^|/)data/market_cache\.json$", re.I),
 ]
 # Owner-sourced material: no add/modify/delete/rename/type-change without a recorded migration (NEW-05).
 IMMUTABLE_PREFIXES = ("docs/governance/amendment_sources_2026-10-02/",)
 _T = r"(?![0-9A-Za-z_-])"  # token end: no \b, so a key ending in '-' or '_' still matches (NEW-07)
-_S = r"(?<![0-9A-Za-z_-])"
+_S = r"(?:(?<![0-9A-Za-z_-])|(?<=\\[nrtu]))"  # R2-10: a JSON/escaped "\\n" before a token still matches
 SECRET_RULES = [
     ("private-key-block", re.compile(r"-{5}BEGIN (RSA |EC |OPENSSH |DSA |ENCRYPTED |)PRIVATE KEY-{5}")),
     ("pgp-private-key", re.compile(r"-{5}BEGIN PGP PRIVATE KEY BLOCK-{5}")),  # quantifier form: never matches itself
@@ -70,8 +82,18 @@ SECRET_RULES = [
 # env templates: values must be placeholders; any long non-placeholder value under a secret-ish key is refused (G5 limit)
 ENV_TEMPLATE = re.compile(r"(^|/)\.env\.(example|sample|template)$", re.I)
 ENV_SECRET_KEY = re.compile(r"^\s*(export\s+)?([A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|CREDENTIAL|AUTH)[A-Z0-9_]*)\s*=\s*(.*)$", re.I)
-PLACEHOLDER = re.compile(r"^(|[\"']{2}|<[^>]*>|\$\{[^}]*\}|(your|change|replace|example|dummy|placeholder|xxx|todo|none|null|false|true|0|changeme)[\w.-]*)$", re.I)
-TRUST_LABEL = re.compile(r"""data_trust_label["']?\s*[:=]\s*["'](?!SYNTHETIC_OR_PAPER["'])""")
+# R2-07: a placeholder is an exact token or a letters-only phrase — never a prefix followed by digits
+PLACEHOLDER = re.compile(r"^(|[\"']{2}|<[^>]*>|\$\{[^}]*\}|none|null|false|true|0|changeme|x+|"
+                         r"(your|change|replace|example|dummy|placeholder|todo|insert|put|set)([_-][a-z]+)*)$", re.I)
+URL_CRED = re.compile(r"://[^/\s:@]+:([^@\s]+)@")
+# R2-04: dict, keyword and annotated forms; an f-string interpolation is not a label value
+TRUST_LABEL = re.compile(r"""data_trust_label["']?\s*(:\s*[A-Za-z_][\w.\[\]| ]*)?\s*[:=]\s*[rbuRBU]?["'](?!SYNTHETIC_OR_PAPER["'])(?!\{)""")
+# R2-03: gate values outside Python (env templates, compose, CI, shell, installer) and env writes in app code
+GATE_ENV_OPEN = re.compile(r"\b(AI2_ENABLED|SCHEDULER_ENABLED)\b[\"']?\s*[:=]\s*[\"']?\s*(1|true|yes|on)\b", re.I)
+LIMITER_OFF = re.compile(r"\bRATE_LIMIT_ENABLED\b[\"']?\s*[:=]\s*[\"']?\s*(0|false|no|off)\b", re.I)
+CONFIG_FILE = re.compile(r"(^|/)(\.env[^/]*|[^/]+\.(ya?ml|toml|ini|cfg|sh|ps1|bat|cmd|json)|Dockerfile[^/]*|electron/[^/]+\.js)$", re.I)
+PY_ENV_WRITE = re.compile(r"(os\.environ\s*(\[|\.setdefault|\.update)|os\.putenv|setenv)\s*\(?[^\n]*\b(AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)\b")
+GATE_NAMES = re.compile(r"\b(ai2_enabled|scheduler_enabled|live_verified|is_live)\b")
 CONFIG = "backend/app/core/config.py"
 GATE_SETTINGS = {"ai2_enabled": ("AI2_ENABLED", "0"), "scheduler_enabled": ("SCHEDULER_ENABLED", "0")}
 TERMINAL = {"RUNTIME_VERIFIED", "OPERATIONALLY_VERIFIED", "REJECTED"}
@@ -79,6 +101,8 @@ EVIDENCED = {"TESTED", "INTEGRATION_VERIFIED", "RUNTIME_VERIFIED", "OPERATIONALL
 ALLOWED = TERMINAL | EVIDENCED | {"NOT_STARTED", "IN_PROGRESS", "IMPLEMENTED", "OWNER_GATED", "BLOCKED"}
 CLOSED_GATES = {"AI2_ENABLED": "0", "SCHEDULER_ENABLED": "0", "verified": "False", "trust": "SYNTHETIC_OR_PAPER"}
 RECORDS_ONLY = ("docs/execution/",)
+RECORD_SUFFIXES = (".md", ".json")  # H3: no executable code may hide under the records path
+HEX40 = re.compile(r"^[0-9a-f]{40}$")
 
 
 def redact(text: str) -> str:
@@ -152,14 +176,23 @@ def check_paths(changes) -> list[str]:
 
 
 def scan_text_for_secrets(name: str, text: str) -> list[str]:
-    hits = [f"credential material ({rule}) in {name} — value withheld" for rule, rx in SECRET_RULES if rx.search(text)]
+    variants = [text, name]
+    if "\0" in text:  # R2-06: UTF-16 LE/BE (PowerShell 5 default) — scan the NUL-stripped view too
+        variants.append(text.replace("\0", ""))
+    hits = []
+    for rule, rx in SECRET_RULES:
+        if any(rx.search(v) for v in variants):
+            hits.append(f"credential material ({rule}) in {redact(name)} — value withheld")
     if ENV_TEMPLATE.search(name):
         for line in text.splitlines():
             m = ENV_SECRET_KEY.match(line)
             if m:
                 val = m.group(4).split(" #")[0].strip()
-                if not PLACEHOLDER.match(val):
+                if not PLACEHOLDER.match(val.strip("\"'")):
                     hits.append(f"non-placeholder value for {m.group(2)} in env template {name} — value withheld")
+            c = URL_CRED.search(line)
+            if c and not PLACEHOLDER.match(c.group(1)):
+                hits.append(f"credential inside a URL in env template {name} — value withheld")
     return hits
 
 
@@ -172,6 +205,8 @@ def check_gate_source(text: str | None, where: str) -> list[str]:
         tree = ast.parse(text)
     except SyntaxError as e:
         return [f"gate file does not parse ({where}): {CONFIG} line {e.lineno}"]
+    except (MemoryError, RecursionError, ValueError) as e:  # R2-09: pathological source fails closed with a reason
+        return [f"gate file cannot be parsed ({where}): {type(e).__name__}"]
     problems = []
     seen: dict[str, list[ast.AST]] = {k: [] for k in (*GATE_SETTINGS, "verified")}
 
@@ -228,11 +263,94 @@ def _pyflakes(text: str, name: str) -> Counter | None:
     check(text, name, Reporter(out, err))
     msgs = []
     for m in (out.getvalue() + err.getvalue()).splitlines():
-        m = m.strip()
-        if not m or m == "^":
+        # keep only "file:line:col: message" lines; source-line echoes (syntax errors) are dropped (R2-11)
+        if not re.match(r"^[^:\n]+:\d+:", m):
             continue
-        msgs.append(re.sub(r"^[^:]*:\d+:(\d+:)?\s*", "", m))
+        msgs.append(re.sub(r"^[^:]*:\d+:(\d+:)?\s*", "", m.strip()))
     return Counter(msgs)  # multiset (NEW-10): a second copy of an existing finding is new
+
+
+PROBE = r"""
+import json, os, sys, time
+backend = sys.argv[1]
+sys.path.insert(0, backend)
+out = {}
+try:
+    from app.core import config
+    s = config.get_settings()
+    out["ai2_enabled"] = bool(s.ai2_enabled)
+    out["scheduler_enabled"] = bool(s.scheduler_enabled)
+    out["rate_limit_enabled"] = bool(getattr(s, "rate_limit_enabled", True))
+    for src in ("tsetmc", "brsapi", "live", "mock"):
+        ctx = config.build_data_trust_context(src, timestamp=time.time(), provider=src, live_verified=True)
+        out["is_live:" + src] = bool(ctx.get("is_live"))
+        out["live_verified:" + src] = bool(ctx.get("live_verified"))
+    import app.main as m  # import-time side effects (R2-03: overrides outside config.py)
+    s2 = config.get_settings()
+    out["after_main_ai2"] = bool(s2.ai2_enabled)
+    out["after_main_scheduler"] = bool(s2.scheduler_enabled)
+    ms = getattr(m, "settings", None)
+    if ms is not None:
+        out["main_settings_ai2"] = bool(getattr(ms, "ai2_enabled", False))
+        out["main_settings_scheduler"] = bool(getattr(ms, "scheduler_enabled", False))
+except BaseException as e:
+    out["error"] = type(e).__name__ + ": " + str(e)[:160]
+print("PROBE-RESULT " + json.dumps(out))
+"""
+MUST_BE_FALSE_PREFIX = ("ai2_enabled", "scheduler_enabled", "is_live:", "live_verified:", "after_main_", "main_settings_")
+
+
+def _export(target: str, dest: Path) -> None:
+    """Materialize backend/app plus env templates of `target` ("index" or a commit) into dest."""
+    env = dict(os.environ)
+    if target != "index":
+        env["GIT_INDEX_FILE"] = str(dest.parent / "probe.index")
+        subprocess.run(["git", "read-tree", target], cwd=ROOT, check=True, capture_output=True, env=env)
+    files = _git("ls-files", "-z").split("\0") if target == "index" else subprocess.run(
+        ["git", "-c", "core.quotePath=false", "ls-files", "-z"], cwd=ROOT, capture_output=True, env=env, check=True).stdout.decode("utf-8", "replace").split("\0")
+    keep = [f for f in files if f and (f.startswith("backend/app/") or re.match(r"^(backend/)?\.env[^/]*$", f))]
+    subprocess.run(["git", "checkout-index", "-z", "--stdin", f"--prefix={dest}/"], cwd=ROOT, check=True,
+                   capture_output=True, env=env, input="\0".join(keep).encode())
+
+
+def runtime_gate_probe(target: str, label: str) -> list[str]:
+    """R2-01/02/03: judge the gates by what the code RESOLVES to, not by the shape of lines."""
+    py = os.environ.get("EXEC_GUARD_PROBE_PYTHON") or sys.executable
+    tmp = Path(tempfile.mkdtemp(prefix="exec-guard-probe-"))
+    problems: list[str] = []
+    try:
+        tree = tmp / "tree"
+        _export(target, tree)
+        clean_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp), "DATA_SOURCE": "mock",
+                     "BRSAPI_KEY": "", "RADAR_DATA_DIR": str(tmp / "data"), "PYTHONDONTWRITEBYTECODE": "1"}
+        for cwd in (tree / "backend", tree):
+            cwd.mkdir(parents=True, exist_ok=True)
+            r = subprocess.run([py, "-c", PROBE, str(tree / "backend")], cwd=cwd, capture_output=True, text=True,
+                               env=clean_env, timeout=180)
+            line = next((l for l in r.stdout.splitlines() if l.startswith("PROBE-RESULT ")), None)
+            if line is None:
+                problems.append(f"runtime gate probe produced no result ({label}, cwd={cwd.name}); rc={r.returncode}")
+                continue
+            res = json.loads(line[len("PROBE-RESULT "):])
+            if "error" in res:
+                problems.append(f"runtime gate probe could not import the backend ({label}): {redact(res['error'])} "
+                                "— set PYTHON / EXEC_GUARD_PROBE_PYTHON to the project venv; gates are never assumed closed")
+                break
+            opened = [k for k, v in res.items() if k.startswith(MUST_BE_FALSE_PREFIX) and v]
+            if opened:
+                problems.append(f"runtime gate probe: gate resolves OPEN in {label} (cwd={cwd.name}): {', '.join(sorted(opened))}")
+            if not res.get("rate_limit_enabled", True):
+                problems.append(f"runtime gate probe: rate limiter resolves DISABLED in {label}")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+        problems.append(f"runtime gate probe failed ({label}): {type(e).__name__}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return problems
+
+
+def _touches_gate_surface(changes) -> bool:
+    # env templates are judged statically (GATE_ENV_OPEN); Settings reads only `.env`, a protected path
+    return any(path.startswith("backend/app/") for _, p, old in changes for path in filter(None, (p, old)))
 
 
 def check_change(base: str, target: str, label: str, lint: bool) -> tuple[list[str], list[str]]:
@@ -245,9 +363,19 @@ def check_change(base: str, target: str, label: str, lint: bool) -> tuple[list[s
         problems += scan_text_for_secrets(p, added)
         if p.endswith(".py") and TRUST_LABEL.search(added):
             problems.append(f"data_trust_label other than SYNTHETIC_OR_PAPER added in {p}")
-    if any(p == CONFIG for _, p, _ in changes) or base == EMPTY_TREE:
+        if CONFIG_FILE.search(p) and not p.startswith(("docs/",)):
+            if GATE_ENV_OPEN.search(added):
+                problems.append(f"governance gate set open outside Python in {p}")
+            if LIMITER_OFF.search(added):
+                problems.append(f"rate limiter disabled in {p}")
+        if p.startswith("backend/app/") and p.endswith(".py") and PY_ENV_WRITE.search(added):  # application code only
+            problems.append(f"application code writes a gate environment variable in {p}")
+    gate_files = {CONFIG}
+    if any(path in gate_files for _, p, old in changes for path in filter(None, (p, old))) or base == EMPTY_TREE:
         raw = _blob(target, CONFIG)
         problems += check_gate_source(raw.decode("utf-8", "replace") if raw is not None else None, label)
+    if _touches_gate_surface(changes):
+        problems += runtime_gate_probe(target, label)
     if lint:
         for st, p, _ in changes:
             if st == "D" or not p.endswith(".py"):
@@ -269,7 +397,20 @@ def cmd_pre_commit() -> int:
     return _report("pre-commit", problems, {"notes": notes})
 
 
-def cmd_pre_push(stdin: str) -> int:
+def _check_commits(revs: list[str]) -> list[str]:
+    problems = []
+    for c in revs:  # NEW-06: every pushed commit, not only the tip
+        parents = _git("rev-list", "--parents", "-n", "1", c).split()[1:]
+        for parent in parents or [EMPTY_TREE]:
+            pr, _ = check_change(parent, c, c[:12], lint=False)
+            problems += [f"{c[:12]}: {x}" for x in pr]
+        msg = _git("log", "-1", "--format=%B", c)  # R2-11: commit messages are scanned too
+        if any(rx.search(msg) for _, rx in SECRET_RULES):
+            problems.append(f"{c[:12]}: credential material in the commit message — value withheld")
+    return problems
+
+
+def cmd_pre_push(stdin: str, remote: str | None = None) -> int:
     problems, checked = [], 0
     for line in stdin.splitlines():
         if not line.strip():
@@ -293,15 +434,35 @@ def cmd_pre_push(stdin: str) -> int:
                 continue
             revs = _git("rev-list", "--reverse", f"{remote_sha}..{local_sha}").split()
         else:
-            revs = _git("rev-list", "--reverse", local_sha, "--not", "--remotes").split()
-        for c in revs:  # NEW-06: every pushed commit, not only the tip
-            parents = _git("rev-list", "--parents", "-n", "1", c).split()[1:]
-            for parent in parents or [EMPTY_TREE]:
-                pr, _ = check_change(parent, c, c[:12], lint=False)
-                problems += [f"{c[:12]}: {x}" for x in pr]
-            checked += 1
+            # R2-05: trust only what THIS remote already has (argv[1] of pre-push), never any refs/remotes/*
+            excl = [f"--remotes={remote}/*"] if remote and re.match(r"^[\w.-]+$", remote) else []
+            revs = _git("rev-list", "--reverse", local_sha, *(["--not", *excl] if excl else [])).split()
+        if local_ref.startswith("refs/tags/"):
+            o = _git("cat-file", "-p", local_sha) if _git("cat-file", "-t", local_sha).strip() == "tag" else ""
+            if o and any(rx.search(o) for _, rx in SECRET_RULES):
+                problems.append(f"credential material in tag message {local_ref} — value withheld")
+        problems += _check_commits(revs)
+        checked += len(revs)
         problems += [f"tip {local_sha[:12]}: {x}" for x in check_gate_source((_blob(local_sha, CONFIG) or b"").decode("utf-8", "replace") or None, local_sha[:12])]
     return _report("pre-push", sorted(set(problems), key=problems.index), {"commits_checked": checked})
+
+
+def cmd_range(base: str, head: str) -> int:
+    """CI entry point (R2-15): the same per-commit checks a pre-push runs, server-side, on base..head."""
+    try:
+        revs = _git("rev-list", "--reverse", f"{base}..{head}").split()
+    except RuntimeError as e:
+        return _report("range", [str(e)], {})
+    return _report("range", _check_commits(revs), {"commits_checked": len(revs)})
+
+
+def cmd_commit_msg(path: str) -> int:
+    try:
+        msg = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        return _report("commit-msg", [f"cannot read message file: {type(e).__name__}"], {})
+    hits = [f"credential material ({r}) in the commit message — value withheld" for r, rx in SECRET_RULES if rx.search(msg)]
+    return _report("commit-msg", hits, {})
 
 
 def validate_state(state, head: str | None = None) -> list[str]:
@@ -323,6 +484,9 @@ def validate_state(state, head: str | None = None) -> list[str]:
             problems.append("task entry is not an object")
             continue
         tid = t.get("id")
+        if not isinstance(tid, str) or not isinstance(t.get("status"), str):  # R2-09: wrong types refuse, never crash
+            problems.append(f"task id/status must be strings: {str(tid)[:40]}")
+            continue
         if not tid or tid in ids:
             problems.append(f"task id missing or duplicated: {tid}")
         ids.add(tid)
@@ -333,22 +497,34 @@ def validate_state(state, head: str | None = None) -> list[str]:
             problems.append(f"{tid}: non-terminal task without next_action")
         if st in {"OWNER_GATED", "BLOCKED"} and not t.get("blocker"):
             problems.append(f"{tid}: {st} without an exact blocker")
-        if st in EVIDENCED and not str(t.get("evidence") or "").strip():
-            problems.append(f"{tid}: {st} without evidence")
+        if st in EVIDENCED and len(str(t.get("evidence") or "").strip()) < 12:
+            problems.append(f"{tid}: {st} without substantive evidence")
+        if st == "REJECTED" and not (t.get("blocker") or t.get("reason")):
+            problems.append(f"{tid}: REJECTED without a recorded reason")
         if not t.get("owner_agent"):
             problems.append(f"{tid}: no owner_agent")
-    open_unblocked = [t.get("id") for t in tasks if isinstance(t, dict) and t.get("status") in {"NOT_STARTED", "IN_PROGRESS"}]
-    if state.get("declared_complete") and open_unblocked:
-        problems.append(f"declared_complete while unblocked tasks remain: {open_unblocked}")
-    hs = state.get("head_sha")
-    if head and isinstance(hs, str):
+    not_done = [t.get("id") for t in tasks if isinstance(t, dict) and str(t.get("status")) not in TERMINAL | {"OWNER_GATED"}]
+    if state.get("declared_complete") and not_done:  # H6/H7b: complete means every task terminal or owner-gated
+        problems.append(f"declared_complete while non-terminal tasks remain: {not_done[:8]}")
+    if state.get("declared_complete") and tasks and all(isinstance(t, dict) and t.get("status") == "REJECTED" for t in tasks):
+        problems.append("declared_complete with every task REJECTED")
+    if state.get("policy_version") != POLICY_VERSION:  # H9
+        problems.append(f"policy_version must be the running guard's ({POLICY_VERSION})")
+    hs, bs = state.get("head_sha"), state.get("base_sha")
+    for key, v in (("head_sha", hs), ("base_sha", bs)):  # R2-08: no "HEAD", branch names, null or numbers
+        if not (isinstance(v, str) and HEX40.match(v)):
+            problems.append(f"{key} must be a full 40-hex commit id")
+    if head and isinstance(bs, str) and HEX40.match(bs) and isinstance(hs, str) and HEX40.match(hs):
+        if subprocess.run(["git", "merge-base", "--is-ancestor", bs, hs], cwd=ROOT, capture_output=True).returncode != 0:
+            problems.append("base_sha is not an ancestor of head_sha")
+    if head and isinstance(hs, str) and HEX40.match(hs):
         if subprocess.run(["git", "cat-file", "-e", f"{hs}^{{commit}}"], cwd=ROOT, capture_output=True).returncode != 0:
             problems.append(f"head_sha {hs[:12]} is not a commit in this repository")
         elif subprocess.run(["git", "merge-base", "--is-ancestor", hs, head], cwd=ROOT, capture_output=True).returncode != 0:
             problems.append(f"head_sha {hs[:12]} is not HEAD or an ancestor of HEAD")
         else:
             after = [p for _, p, _ in _changes(hs, head)]
-            stray = [p for p in after if not p.startswith(RECORDS_ONLY)]
+            stray = [p for p in after if not (p.startswith(RECORDS_ONLY) and p.endswith(RECORD_SUFFIXES))]
             if stray:
                 problems.append(f"head_sha {hs[:12]} is stale: later commits change non-record files ({len(stray)}, e.g. {stray[0]})")
     return problems
@@ -385,13 +561,18 @@ def main(argv: list[str]) -> int:
         if cmd == "pre-commit":
             return cmd_pre_commit()
         if cmd == "pre-push":
-            return cmd_pre_push(sys.stdin.read())
+            return cmd_pre_push(sys.stdin.read(), argv[2] if len(argv) > 2 else None)
+        if cmd == "range" and len(argv) == 4:
+            return cmd_range(argv[2], argv[3])
+        if cmd == "commit-msg" and len(argv) == 3:
+            return cmd_commit_msg(argv[2])
         if cmd == "handoff":
             return cmd_handoff()
         if cmd == "gates":
             f = ROOT / CONFIG
-            return _report("gates", check_gate_source(f.read_text(encoding="utf-8") if f.exists() else None, "worktree"), {})
-    except RuntimeError as e:  # fail closed, never a traceback
+            pr = check_gate_source(f.read_text(encoding="utf-8") if f.exists() else None, "worktree")
+            return _report("gates", pr + runtime_gate_probe("index", "index"), {})
+    except (RuntimeError, MemoryError, RecursionError) as e:  # fail closed, never a traceback
         return _report(cmd, [redact(str(e))], {})
     print(f"unknown sub-command {cmd!r}", file=sys.stderr)
     return 2

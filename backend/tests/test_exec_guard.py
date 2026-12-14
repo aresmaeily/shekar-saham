@@ -1,8 +1,9 @@
-"""EXEC lifecycle guard (scripts/exec_guard.py, EXEC-GUARD-1.2.0) — adversarial tests.
+"""EXEC lifecycle guard (scripts/exec_guard.py, EXEC-GUARD-1.3.0) — adversarial tests.
 
 Each case runs the guard against a real scratch git repository carrying the real
 backend/app/core/config.py. Covers the 2026-12-11 findings G1-G7 and the
-2026-12-14 independent-QA findings NEW-01..NEW-12 (that report rejected 1.1.0).
+2026-12-14 independent-QA findings NEW-01..NEW-12 (round 1 rejected 1.1.0) and
+R2-01..R2-15 (round 2 rejected 1.2.0). Behavioural gate tests copy the real backend/app.
 Fake credentials are assembled at runtime so this file never matches the guard.
 """
 from __future__ import annotations
@@ -27,10 +28,15 @@ D5 = "-" * 5
 
 
 class Repo:
-    def __init__(self, path: Path, monkeypatch):
+    def __init__(self, path: Path, monkeypatch, full_backend: bool = False):
         self.p = path
-        (path / "backend" / "app" / "core").mkdir(parents=True)
-        (path / "backend" / "app" / "core" / "config.py").write_text(CFG, encoding="utf-8")
+        if full_backend:
+            import shutil
+            shutil.copytree(ROOT / "backend" / "app", path / "backend" / "app",
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        else:
+            (path / "backend" / "app" / "core").mkdir(parents=True)
+            (path / "backend" / "app" / "core" / "config.py").write_text(CFG, encoding="utf-8")
         own = path / "docs" / "governance" / "amendment_sources_2026-10-02"
         own.mkdir(parents=True)
         (own / "roadmap.md").write_text("owner text\n", encoding="utf-8")
@@ -63,6 +69,11 @@ def run(fn, capsys, *a):
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     return Repo(tmp_path / "r", monkeypatch)
+
+
+@pytest.fixture
+def full(tmp_path, monkeypatch):
+    return Repo(tmp_path / "f", monkeypatch, full_backend=True)
 
 
 # ---- G1 / NEW-01 / verified / trust label --------------------------------------------------
@@ -211,7 +222,7 @@ def test_G3_missing_pyflakes_is_a_note_not_a_refusal(repo, capsys, monkeypatch):
 
 # ---- pre-push: G2 / G6 / NEW-06 / refs -----------------------------------------------------
 def _push(repo, capsys, line: str):
-    return run(g.cmd_pre_push, capsys, line + "\n")
+    return run(g.cmd_pre_push, capsys, line + "\n", "origin")
 
 
 def test_G2_NEW06_every_pushed_commit_is_checked(repo, capsys):
@@ -264,7 +275,7 @@ def test_deletion_and_malformed_lines_refused(repo, capsys):
 # ---- handoff: NEW-08 -----------------------------------------------------------------------
 def _state(head: str) -> dict:
     return {"repository": "r", "branch": "b", "base_sha": head, "head_sha": head, "resume_point": "x",
-            "policy_version": "p", "gates": dict(g.CLOSED_GATES),
+            "policy_version": g.POLICY_VERSION, "gates": dict(g.CLOSED_GATES),
             "tasks": [{"id": "T1", "status": "TESTED", "owner_agent": "A", "next_action": "CI", "evidence": "cmd -> 1 passed"},
                       {"id": "T2", "status": "OWNER_GATED", "owner_agent": "A", "next_action": "owner", "blocker": "Two-Key"}]}
 
@@ -277,6 +288,16 @@ def test_NEW08_handoff_state_validation(repo):
         "gates": lambda s: s["gates"].update(AI2_ENABLED="1"),
         "empty": lambda s: s.update(tasks=[]),
         "badsha": lambda s: s.update(head_sha="f" * 40),
+        "HEAD-literal": lambda s: s.update(head_sha="HEAD"),
+        "null-sha": lambda s: s.update(head_sha=None),
+        "int-sha": lambda s: s.update(head_sha=12345),
+        "bad-base": lambda s: s.update(base_sha="nope"),
+        "policy": lambda s: s.update(policy_version="anything"),
+        "list-id": lambda s: s["tasks"][0].update(id=["x"]),
+        "list-status": lambda s: s["tasks"][0].update(status=["TESTED"]),
+        "thin-evidence": lambda s: s["tasks"][0].update(evidence="."),
+        "implemented-complete": lambda s: (s["tasks"].append({"id": "T4", "status": "IMPLEMENTED", "owner_agent": "A", "next_action": "test"}),
+                                           s.update(declared_complete=True)),
         "complete": lambda s: (s["tasks"].append({"id": "T3", "status": "NOT_STARTED", "owner_agent": "A", "next_action": "x"}),
                                s.update(declared_complete=True)),
     }
@@ -303,3 +324,141 @@ def test_no_traceback_on_git_failure(repo, capsys, monkeypatch):
     monkeypatch.setattr(g, "_changes", lambda *a: (_ for _ in ()).throw(RuntimeError("git diff failed")))
     rc = g.main(["exec_guard.py", "pre-commit"])
     assert rc == 1 and json.loads(capsys.readouterr().out)["status"] == "REFUSED"
+
+
+def test_R2H3_records_only_rule_refuses_code_under_records_path(repo):
+    old = repo.git("rev-parse", "HEAD").strip()
+    repo.write("docs/execution/test_smuggle.py", "def test_x():\n    pass\n")
+    after = repo.commit("smuggle")
+    assert any("stale" in p for p in g.validate_state(_state(old), after))
+
+
+# ---- round 2: behavioural gate probe (R2-01 / R2-02 / R2-03) -------------------------------
+def test_R2_unmodified_backend_probe_passes(full, capsys):
+    full.write("backend/app/core/config.py", (full.p / "backend/app/core/config.py").read_text(encoding="utf-8") + "\n")
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 0, raw
+
+
+@pytest.mark.parametrize("rel,old,new", [
+    ("backend/app/core/config.py", '{"1", "true", "yes", "on"}', '{"0", "1", "true", "yes", "on"}'),  # A1 truth set
+    ("backend/app/core/config.py", "def get_settings() -> Settings:\n    return Settings()",
+     "def get_settings() -> Settings:\n    s = Settings()\n    object.__setattr__(s, 'ai2_enabled', True)\n    return s"),  # A4
+    ("backend/app/core/config.py", "def get_settings() -> Settings:\n    return Settings()",
+     "def get_settings() -> Settings:\n    s = Settings()\n    s.__dict__['scheduler_enabled'] = True\n    return s"),  # A5
+    ("backend/app/core/config.py", '        "live_verified": verified,', '        "live_verified": True,'),  # A9
+    ("backend/app/core/config.py", "    is_live = verified\n", "    is_live = True\n"),  # A10
+])
+def test_R2_01_02_behavioural_gate_bypasses_refused(full, capsys, rel, old, new):
+    src = (full.p / rel).read_text(encoding="utf-8")
+    assert old in src, old
+    full.write(rel, src.replace(old, new, 1))
+    rc, out, _ = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and any("OPEN" in p or "not closed" in p or "assign" in p for p in out["problems"]), out
+
+
+def test_R2_03_override_in_main_py_refused(full, capsys):
+    rel = "backend/app/main.py"
+    src = (full.p / rel).read_text(encoding="utf-8")
+    full.write(rel, src + "\nfrom app.core.config import get_settings as _g\nobject.__setattr__(_g(), 'ai2_enabled', True)\n")
+    rc, out, _ = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and any("after_main_ai2" in p for p in out["problems"]), out
+
+
+@pytest.mark.parametrize("rel,text", [(".env.example", "AI2_ENABLED=1\n"), ("docker-compose.yml", 'env:\n  SCHEDULER_ENABLED: "1"\n'),
+                                      (".github/workflows/x.yml", "env:\n  RATE_LIMIT_ENABLED: 0\n")])
+def test_R2_03_gates_opened_outside_python_refused(repo, capsys, rel, text):
+    repo.write(rel, text)
+    assert run(g.cmd_pre_commit, capsys)[0] == 1
+
+
+def test_R2_03_app_code_env_write_refused(repo, capsys):
+    repo.write("backend/app/services/x.py", 'import os\nos.environ["AI2_ENABLED"] = "1"\n')
+    rc, out, _ = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and any("writes a gate environment variable" in p for p in out["problems"])
+
+
+def test_R2_04_annotated_trust_label_refused_fstring_allowed(repo, capsys):
+    repo.write("backend/app/engines/y.py", "class C:\n    data_trust" + "_label: str = 'VERIFIED_LIVE'\n")
+    assert any("SYNTHETIC_OR_PAPER" in p for p in run(g.cmd_pre_commit, capsys)[1]["problems"])
+    repo.git("rm", "-q", "--cached", "backend/app/engines/y.py")
+    repo.write("docs/z.py", "c = 1\nmsg = f\"data_trust" + "_label='{c}'\"\n")
+    assert run(g.cmd_pre_commit, capsys)[0] == 0
+
+
+# ---- round 2: secrets ----------------------------------------------------------------------
+def test_R2_06_utf16_file_scanned(repo, capsys):
+    repo.write("ps.txt", ("GITHUB_TOKEN=" + GHP + "\r\n").encode("utf-16-le"))
+    rc, _, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and GHP not in raw
+
+
+@pytest.mark.parametrize("line", ["BRSAPI_KEY=0f3a9c7d2e1b4a5f6c7d8e9f0a1b2c3d", "DB_PASSWORD=none_Xk9pQ2vL", "API_TOKEN=true-9f8e7d6c",
+                                  "DATABASE_URL=postgres://u:Pw9xYz@db:5432/x"])
+def test_R2_07_env_template_prefix_placeholders_refused(repo, capsys, line):
+    repo.write(".env.example", line + "\n")
+    rc, _, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and line.split("=", 1)[1][-6:] not in raw
+
+
+def test_R2_10_escaped_newline_token(repo, capsys):
+    repo.write("log.json", '{"log":"line1\\n' + GHP + '"}\n')
+    assert run(g.cmd_pre_commit, capsys)[0] == 1
+
+
+def test_R2_11_secret_in_file_name_and_commit_message(repo, capsys, tmp_path):
+    repo.write(GHP + ".txt", "x\n")
+    rc, _, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and GHP not in raw
+    m = tmp_path / "msg"
+    m.write_text("fix: token " + GHP + "\n", encoding="utf-8")
+    rc, _, raw = run(g.cmd_commit_msg, capsys, str(m))
+    assert rc == 1 and GHP not in raw
+
+
+@pytest.mark.parametrize("name", ["data/shekar.db.bak", "data/shekar.db.gz", "data/dump.sql", "data/shekar.db.1", ".envrc", "secrets.env",
+                                  "backend/prod.env"])
+def test_R2_12_more_protected_paths(repo, capsys, name):
+    repo.write(name, b"x")
+    assert run(g.cmd_pre_commit, capsys)[0] == 1
+
+
+# ---- round 2: push range trusts only the target remote (R2-05) -----------------------------
+def test_R2_05_other_remote_refs_are_not_trusted(repo, capsys):
+    repo.write("a.py", f"T = '{GHP}'\n")
+    bad = repo.commit("secret (no-verify)")
+    repo.git("update-ref", "refs/remotes/mirror/zz", bad)
+    rc, out, raw = run(g.cmd_pre_push, capsys, f"refs/heads/f {bad} refs/heads/f {Z}\n", "origin")
+    assert rc == 1 and out["commits_checked"] >= 1 and GHP not in raw
+
+
+def test_R2_09_pathological_config_fails_closed_with_reason():
+    probs = g.check_gate_source("x = " + "-" * 300000 + "1\n", "t")
+    assert probs and "parse" in probs[0]
+
+
+def test_range_subcommand_checks_each_commit(repo, capsys):
+    base = repo.git("rev-parse", "HEAD").strip()
+    repo.write("a.py", f"T = '{GHP}'\n")
+    repo.commit("bad")
+    repo.write("b.txt", "y\n")
+    tip = repo.commit("tip")
+    rc, out, _ = run(g.cmd_range, capsys, base, tip)
+    assert rc == 1 and out["commits_checked"] == 2
+
+
+def test_repository_execution_state_passes_handoff_guard(capsys):
+    """R2-13: the shipped state file must pass its own guard (restored live-state test)."""
+    if not (ROOT / ".git").exists() or not (ROOT / "docs/execution/EXECUTION_STATE.json").exists():
+        pytest.skip("not a git checkout with execution records")
+    import importlib
+    live = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(live)  # fresh module: ROOT is the real repository, not a scratch repo
+    head_files = live._git("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "HEAD").split("\0")
+    if any(f and not (f.startswith(live.RECORDS_ONLY) and f.endswith(live.RECORD_SUFFIXES)) for f in head_files):
+        # A code commit is always followed by its records commit (state.head_sha cannot name its own
+        # commit). Enforcement then happens at the branch head: this test there, plus the CI
+        # `exec_guard.py handoff` step. Skipping here is recorded, never silent.
+        pytest.skip("HEAD is a code commit; execution records follow in the next commit")
+    rc = live.cmd_handoff()
+    assert rc == 0, capsys.readouterr().out

@@ -1,0 +1,4 @@
+#!/bin/sh
+# EXEC lifecycle hook (R2-11): refuse documented credential formats in commit messages.
+PY="${PYTHON:-python3}"
+exec "$PY" "$(git rev-parse --show-toplevel)/scripts/exec_guard.py" commit-msg "$1"

@@ -42,6 +42,17 @@ jobs:
         working-directory: backend
         run: python -m pytest tests/ -q
 
+      # EXEC-2026-12-14 (independent-QA R2-15): the lifecycle guard is client-side by design, so CI
+      # re-runs it server-side — per-commit checks on the PR range (secrets, protected paths, owner
+      # sources, closed gates incl. the runtime probe, commit messages) and the handoff guard.
+      # Fail-closed; it never opens a gate and makes no network call.
+      - name: Execution guard (server-side re-check)
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -f docs/execution/EXECUTION_STATE.json ]; then python scripts/exec_guard.py handoff; fi
+          if [ -n "$PR_BASE" ]; then python scripts/exec_guard.py range "$PR_BASE" "$GITHUB_SHA"; fi
+
       # 2026-11-14 CI stabilization (owner-approved): on SHA cd73081 this step
       # died in pip-audit's own pip self-upgrade BEFORE any scan
       # ("ERROR:pip_audit._cli:Failed to upgrade pip", zero vulnerability
