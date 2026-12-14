@@ -26,7 +26,8 @@ value: every line it prints passes through ``redact()``.
 
 v1.2.0 closed independent-QA round 1 (NEW-01..12, docs/execution/QA_GUARD_INDEPENDENT_2026-12-14.md);
 v1.3.0 closes round 2 (R2-01..15, docs/execution/QA_GUARD_INDEPENDENT_ROUND2_2026-12-14.md): gates are
-now judged BEHAVIOURALLY — the changed tree's backend is imported in a clean subprocess (no ambient env,
+now judged BEHAVIOURALLY (v1.4.0, round 3: is_verified_live probed, DATA_SOURCE unset and mock,
+whole backend/ + root files exported, pydantic boolean spellings, CI handoff on the PR head) — the changed tree's backend is imported in a clean subprocess (no ambient env,
 no .env) and the resolved Settings / trust context must be closed — in addition to the AST pin.
 
 Scope of "never prints a secret value": the documented key formats in SECRET_RULES (redact()) plus
@@ -48,7 +49,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-POLICY_VERSION = "EXEC-GUARD-1.3.0 (2026-12-14, independent-QA round-2 R2-01..R2-15 fixes)"
+POLICY_VERSION = "EXEC-GUARD-1.4.0 (2026-12-14, independent-QA round-3 NEW-R3 fixes)"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ZERO = re.compile(r"^0+$")
 
@@ -89,11 +90,19 @@ URL_CRED = re.compile(r"://[^/\s:@]+:([^@\s]+)@")
 # R2-04: dict, keyword and annotated forms; an f-string interpolation is not a label value
 TRUST_LABEL = re.compile(r"""data_trust_label["']?\s*(:\s*[A-Za-z_][\w.\[\]| ]*)?\s*[:=]\s*[rbuRBU]?["'](?!SYNTHETIC_OR_PAPER["'])(?!\{)""")
 # R2-03: gate values outside Python (env templates, compose, CI, shell, installer) and env writes in app code
-GATE_ENV_OPEN = re.compile(r"\b(AI2_ENABLED|SCHEDULER_ENABLED)\b[\"']?\s*[:=]\s*[\"']?\s*(1|true|yes|on)\b", re.I)
-LIMITER_OFF = re.compile(r"\bRATE_LIMIT_ENABLED\b[\"']?\s*[:=]\s*[\"']?\s*(0|false|no|off)\b", re.I)
-CONFIG_FILE = re.compile(r"(^|/)(\.env[^/]*|[^/]+\.(ya?ml|toml|ini|cfg|sh|ps1|bat|cmd|json)|Dockerfile[^/]*|electron/[^/]+\.js)$", re.I)
+# NEW-R3-03: pydantic's spellings (t/y/1/true/yes/on, f/n/0/false/no/off); separators "=", ":", ",", or
+# whitespace (Dockerfile `ENV X 1`, PowerShell SetEnvironmentVariable('X','1'))
+_TRUE, _FALSE = r"(1|t|true|y|yes|on)", r"(0|f|false|n|no|off)"
+_SEP = r"""[\"']?\s*(?:[:=,]|\s)\s*[\"']?\s*"""
+GATE_ENV_OPEN = re.compile(r"\b(AI2_ENABLED|SCHEDULER_ENABLED)\b" + _SEP + _TRUE + r"\b", re.I)
+LIMITER_OFF = re.compile(r"\bRATE_LIMIT_ENABLED\b" + _SEP + _FALSE + r"\b", re.I)
+CONFIG_FILE = re.compile(r"(^|/)([^/]*\.env(\.[^/]*)?|\.env[^/]*|[^/]+\.(ya?ml|toml|ini|cfg|conf|sh|ps1|psm1|bat|cmd|json|js|mjs|cjs|ts|py)|Dockerfile[^/]*|Procfile)$", re.I)
+NON_RUNTIME = re.compile(r"^(docs/|.*(^|/)tests?/|.*(^|/)test_[^/]*\.py$|e2e/)")
+# B1/B2: constant conditions and literal gate assignments in application code
+CONST_COND = re.compile(r"^\s*(if|elif|while)\s+(True|False|1|0|not\s+(True|False))\s*:")
+GATE_LITERAL = re.compile(r"\b(ai2_enabled|scheduler_enabled|live_verified|is_live|verified|rate_limit_enabled)\s*(=|:=|:\s*bool\s*=)\s*(True|1)\b|\bdef\s+is_verified_live\b")
 PY_ENV_WRITE = re.compile(r"(os\.environ\s*(\[|\.setdefault|\.update)|os\.putenv|setenv)\s*\(?[^\n]*\b(AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)\b")
-GATE_NAMES = re.compile(r"\b(ai2_enabled|scheduler_enabled|live_verified|is_live)\b")
+
 CONFIG = "backend/app/core/config.py"
 GATE_SETTINGS = {"ai2_enabled": ("AI2_ENABLED", "0"), "scheduler_enabled": ("SCHEDULER_ENABLED", "0")}
 TERMINAL = {"RUNTIME_VERIFIED", "OPERATIONALLY_VERIFIED", "REJECTED"}
@@ -272,6 +281,7 @@ def _pyflakes(text: str, name: str) -> Counter | None:
 
 PROBE = r"""
 import json, os, sys, time
+marker = sys.stdin.readline().strip()
 backend = sys.argv[1]
 sys.path.insert(0, backend)
 out = {}
@@ -285,6 +295,9 @@ try:
         ctx = config.build_data_trust_context(src, timestamp=time.time(), provider=src, live_verified=True)
         out["is_live:" + src] = bool(ctx.get("is_live"))
         out["live_verified:" + src] = bool(ctx.get("live_verified"))
+        out["is_verified_live:" + src] = bool(config.is_verified_live(ctx))
+    out["is_verified_live:none"] = bool(config.is_verified_live(None))
+    out["is_verified_live:mixed"] = bool(config.is_verified_live({"state": "mixed", "is_live": True, "live_verified": True}))
     import app.main as m  # import-time side effects (R2-03: overrides outside config.py)
     s2 = config.get_settings()
     out["after_main_ai2"] = bool(s2.ai2_enabled)
@@ -295,9 +308,9 @@ try:
         out["main_settings_scheduler"] = bool(getattr(ms, "scheduler_enabled", False))
 except BaseException as e:
     out["error"] = type(e).__name__ + ": " + str(e)[:160]
-print("PROBE-RESULT " + json.dumps(out))
+print("PROBE-RESULT-" + marker + " " + json.dumps(out))
 """
-MUST_BE_FALSE_PREFIX = ("ai2_enabled", "scheduler_enabled", "is_live:", "live_verified:", "after_main_", "main_settings_")
+MUST_BE_FALSE_PREFIX = ("ai2_enabled", "scheduler_enabled", "is_live:", "live_verified:", "is_verified_live:", "after_main_", "main_settings_")
 
 
 def _export(target: str, dest: Path) -> None:
@@ -308,7 +321,7 @@ def _export(target: str, dest: Path) -> None:
         subprocess.run(["git", "read-tree", target], cwd=ROOT, check=True, capture_output=True, env=env)
     files = _git("ls-files", "-z").split("\0") if target == "index" else subprocess.run(
         ["git", "-c", "core.quotePath=false", "ls-files", "-z"], cwd=ROOT, capture_output=True, env=env, check=True).stdout.decode("utf-8", "replace").split("\0")
-    keep = [f for f in files if f and (f.startswith("backend/app/") or re.match(r"^(backend/)?\.env[^/]*$", f))]
+    keep = [f for f in files if f and (f.startswith("backend/") and "/tests/" not in f or "/" not in f)]  # B9: all config files
     subprocess.run(["git", "checkout-index", "-z", "--stdin", f"--prefix={dest}/"], cwd=ROOT, check=True,
                    capture_output=True, env=env, input="\0".join(keep).encode())
 
@@ -321,17 +334,22 @@ def runtime_gate_probe(target: str, label: str) -> list[str]:
     try:
         tree = tmp / "tree"
         _export(target, tree)
-        clean_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp), "DATA_SOURCE": "mock",
-                     "BRSAPI_KEY": "", "RADAR_DATA_DIR": str(tmp / "data"), "PYTHONDONTWRITEBYTECODE": "1"}
-        for cwd in (tree / "backend", tree):
+        import secrets as _secrets
+        runs = [(cwd, ds) for cwd in (tree / "backend", tree) for ds in ("mock", None)]  # B8: product default is auto
+        for cwd, ds in runs:
             cwd.mkdir(parents=True, exist_ok=True)
+            clean_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp / "home"), "BRSAPI_KEY": "",
+                         "RADAR_DATA_DIR": str(tmp / "data"), "PYTHONDONTWRITEBYTECODE": "1", "NO_NETWORK": "1"}
+            if ds:
+                clean_env["DATA_SOURCE"] = ds
+            marker = _secrets.token_hex(12)  # B10: a pre-printed fake result cannot know it
             r = subprocess.run([py, "-c", PROBE, str(tree / "backend")], cwd=cwd, capture_output=True, text=True,
-                               env=clean_env, timeout=180)
-            line = next((l for l in r.stdout.splitlines() if l.startswith("PROBE-RESULT ")), None)
-            if line is None:
-                problems.append(f"runtime gate probe produced no result ({label}, cwd={cwd.name}); rc={r.returncode}")
+                               env=clean_env, timeout=180, input=marker + "\n")
+            tagged = [l for l in r.stdout.splitlines() if l.startswith(f"PROBE-RESULT-{marker} ")]
+            if len(tagged) != 1:
+                problems.append(f"runtime gate probe produced no unique result ({label}, cwd={cwd.name}, DATA_SOURCE={ds or 'unset'}); rc={r.returncode}")
                 continue
-            res = json.loads(line[len("PROBE-RESULT "):])
+            res = json.loads(tagged[0].split(" ", 1)[1])
             if "error" in res:
                 problems.append(f"runtime gate probe could not import the backend ({label}): {redact(res['error'])} "
                                 "— set PYTHON / EXEC_GUARD_PROBE_PYTHON to the project venv; gates are never assumed closed")
@@ -363,11 +381,19 @@ def check_change(base: str, target: str, label: str, lint: bool) -> tuple[list[s
         problems += scan_text_for_secrets(p, added)
         if p.endswith(".py") and TRUST_LABEL.search(added):
             problems.append(f"data_trust_label other than SYNTHETIC_OR_PAPER added in {p}")
-        if CONFIG_FILE.search(p) and not p.startswith(("docs/",)):
-            if GATE_ENV_OPEN.search(added):
-                problems.append(f"governance gate set open outside Python in {p}")
-            if LIMITER_OFF.search(added):
+        views = [added, added.replace("\0", "")] if "\0" in added else [added]  # UTF-16 view (C9)
+        if CONFIG_FILE.search(p) and not NON_RUNTIME.match(p):
+            if any(GATE_ENV_OPEN.search(v) for v in views):
+                problems.append(f"governance gate set open in {p}")
+            if any(LIMITER_OFF.search(v) for v in views):
                 problems.append(f"rate limiter disabled in {p}")
+        if p.startswith("backend/app/") and p.endswith(".py"):
+            for ln in added.splitlines():
+                if CONST_COND.match(ln):
+                    problems.append(f"constant condition added in application code {p}: refused (gate use-sites must not be short-circuited)")
+                    break
+            if GATE_LITERAL.search(added):
+                problems.append(f"gate name assigned a literal True / is_verified_live redefined in {p}")
         if p.startswith("backend/app/") and p.endswith(".py") and PY_ENV_WRITE.search(added):  # application code only
             problems.append(f"application code writes a gate environment variable in {p}")
     gate_files = {CONFIG}
@@ -530,17 +556,26 @@ def validate_state(state, head: str | None = None) -> list[str]:
     return problems
 
 
-def cmd_handoff() -> int:
-    f = ROOT / "docs" / "execution" / "EXECUTION_STATE.json"
-    if not f.exists():
+def cmd_handoff(rev: str | None = None) -> int:
+    """`handoff` judges the worktree at HEAD; `handoff <rev>` judges the records committed at <rev>
+    (CI passes the PR head, never GitHub's synthetic merge commit — NEW-R3-05)."""
+    if rev is None:
+        f = ROOT / "docs" / "execution" / "EXECUTION_STATE.json"
+        raw = f.read_bytes() if f.exists() else None
+        head = _git("rev-parse", "HEAD").strip() if _has_head() else None
+        has_handoff = (ROOT / "docs" / "execution" / "HANDOFF.md").exists()
+    else:
+        head = _git("rev-parse", "--verify", f"{rev}^{{commit}}").strip()
+        raw = _blob(head, "docs/execution/EXECUTION_STATE.json")
+        has_handoff = _blob(head, "docs/execution/HANDOFF.md") is not None
+    if raw is None:
         return _report("handoff", ["docs/execution/EXECUTION_STATE.json missing — write a handoff before stopping"], {})
     try:
-        state = json.loads(f.read_text(encoding="utf-8"))
+        state = json.loads(raw.decode("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         return _report("handoff", [f"EXECUTION_STATE.json invalid JSON: {e}"], {})
-    head = _git("rev-parse", "HEAD").strip() if _has_head() else None
     problems = validate_state(state, head)
-    if not (ROOT / "docs" / "execution" / "HANDOFF.md").exists():
+    if not has_handoff:
         problems.append("docs/execution/HANDOFF.md missing")
     n = len(state.get("tasks", [])) if isinstance(state, dict) and isinstance(state.get("tasks"), list) else 0
     return _report("handoff", problems, {"tasks": n})
@@ -567,7 +602,7 @@ def main(argv: list[str]) -> int:
         if cmd == "commit-msg" and len(argv) == 3:
             return cmd_commit_msg(argv[2])
         if cmd == "handoff":
-            return cmd_handoff()
+            return cmd_handoff(argv[2] if len(argv) > 2 else None)
         if cmd == "gates":
             f = ROOT / CONFIG
             pr = check_gate_source(f.read_text(encoding="utf-8") if f.exists() else None, "worktree")

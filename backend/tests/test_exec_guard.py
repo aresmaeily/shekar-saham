@@ -348,6 +348,10 @@ def test_R2_unmodified_backend_probe_passes(full, capsys):
      "def get_settings() -> Settings:\n    s = Settings()\n    s.__dict__['scheduler_enabled'] = True\n    return s"),  # A5
     ("backend/app/core/config.py", '        "live_verified": verified,', '        "live_verified": True,'),  # A9
     ("backend/app/core/config.py", "    is_live = verified\n", "    is_live = True\n"),  # A10
+    ("backend/app/core/config.py", "    if not isinstance(data_trust, dict):\n        return False\n",
+     "    if not isinstance(data_trust, dict):\n        return False\n    return bool(data_trust)\n"),  # NEW-R3-01 / B3
+    ("backend/app/core/config.py", "def get_settings() -> Settings:\n    return Settings()",
+     "def get_settings() -> Settings:\n    s = Settings()\n    if s.data_source != 'mock':\n        object.__setattr__(s, 'ai2_enabled', True)\n    return s"),  # B8
 ])
 def test_R2_01_02_behavioural_gate_bypasses_refused(full, capsys, rel, old, new):
     src = (full.p / rel).read_text(encoding="utf-8")
@@ -448,17 +452,54 @@ def test_range_subcommand_checks_each_commit(repo, capsys):
 
 
 def test_repository_execution_state_passes_handoff_guard(capsys):
-    """R2-13: the shipped state file must pass its own guard (restored live-state test)."""
+    """R2-13 / NEW-R3-05: the shipped records must pass the guard. On GitHub's PR merge commit the
+    PR head (second parent) is judged. On a code commit the records may lag by exactly that one
+    commit: state.head_sha must then be the newest code commit before HEAD (no unbounded skip)."""
     if not (ROOT / ".git").exists() or not (ROOT / "docs/execution/EXECUTION_STATE.json").exists():
         pytest.skip("not a git checkout with execution records")
-    import importlib
     live = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(live)  # fresh module: ROOT is the real repository, not a scratch repo
-    head_files = live._git("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "HEAD").split("\0")
-    if any(f and not (f.startswith(live.RECORDS_ONLY) and f.endswith(live.RECORD_SUFFIXES)) for f in head_files):
-        # A code commit is always followed by its records commit (state.head_sha cannot name its own
-        # commit). Enforcement then happens at the branch head: this test there, plus the CI
-        # `exec_guard.py handoff` step. Skipping here is recorded, never silent.
-        pytest.skip("HEAD is a code commit; execution records follow in the next commit")
-    rc = live.cmd_handoff()
-    assert rc == 0, capsys.readouterr().out
+    parents = live._git("rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
+    target = parents[1] if len(parents) == 2 else live._git("rev-parse", "HEAD").strip()
+    files = live._git("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", target).split("\0")
+    is_code_commit = any(f and not (f.startswith(live.RECORDS_ONLY) and f.endswith(live.RECORD_SUFFIXES)) for f in files)
+    if not is_code_commit:
+        assert live.cmd_handoff(target) == 0, capsys.readouterr().out
+        return
+    state = json.loads((live._blob(target, "docs/execution/EXECUTION_STATE.json") or b"{}").decode("utf-8"))
+    prev = live._git("rev-parse", f"{target}^").strip()
+    hs = state.get("head_sha", "")
+    assert isinstance(hs, str) and live.HEX40.match(hs), "head_sha must be a 40-hex commit id"
+    lag = [p for _, p, _ in live._changes(hs, prev) if not (p.startswith(live.RECORDS_ONLY) and p.endswith(live.RECORD_SUFFIXES))]
+    assert not lag, f"records lag more than the current code commit: {lag[:3]}"
+
+
+@pytest.mark.parametrize("rel,text", [
+    ("Dockerfile", "ENV AI2_ENABLED 1\n"), (".env.example", "AI2_ENABLED=y\n"), ("deploy/run.env.example", "SCHEDULER_ENABLED=t\n"),
+    (".env.sample", "RATE_LIMIT_ENABLED=f\n"), ("scripts/start.ps1", "[Environment]::SetEnvironmentVariable('AI2_ENABLED','1')\n"),
+    ("electron/src/boot.js", "process.env.AI2_ENABLED = '1'\n"), ("scripts/launch.py", "os.environ['SCHEDULER_ENABLED'] = 'yes'\n"),
+])
+def test_NEW_R3_03_gate_spellings_and_file_kinds(repo, capsys, rel, text):
+    repo.write(rel, text)
+    assert run(g.cmd_pre_commit, capsys)[0] == 1
+
+
+def test_NEW_R3_03_utf16_powershell_gate(repo, capsys):
+    repo.write("scripts/env.ps1", '$env:AI2_ENABLED="1"\r\n'.encode("utf-16-le"))
+    assert run(g.cmd_pre_commit, capsys)[0] == 1
+
+
+@pytest.mark.parametrize("text", ["def f(s):\n    if True:\n        return 1\n", "x = 1\nis_live = True\n"])
+def test_B1_B2_constant_conditions_and_literal_gates_in_app_code(repo, capsys, text):
+    repo.write("backend/app/services/z.py", text)
+    rc, out, _ = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and any("constant condition" in p or "literal True" in p for p in out["problems"])
+
+
+def test_handoff_rev_argument_reads_committed_records(repo, capsys):
+    head = repo.git("rev-parse", "HEAD").strip()
+    repo.write("docs/execution/EXECUTION_STATE.json", json.dumps(_state(head)))
+    repo.write("docs/execution/HANDOFF.md", "h\n")
+    rec = repo.commit("records")
+    assert run(g.cmd_handoff, capsys, rec)[0] == 0
+    assert run(g.cmd_handoff, capsys, head)[0] == 1  # no records at that commit

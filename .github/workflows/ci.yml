@@ -42,16 +42,25 @@ jobs:
         working-directory: backend
         run: python -m pytest tests/ -q
 
-      # EXEC-2026-12-14 (independent-QA R2-15): the lifecycle guard is client-side by design, so CI
-      # re-runs it server-side — per-commit checks on the PR range (secrets, protected paths, owner
-      # sources, closed gates incl. the runtime probe, commit messages) and the handoff guard.
-      # Fail-closed; it never opens a gate and makes no network call.
+      # EXEC-2026-12-14 (independent-QA R2-15 / NEW-R3-05): the lifecycle guard is client-side by
+      # design, so CI re-runs it server-side on the REAL branch head (never the synthetic PR merge
+      # commit): per-commit checks over the pushed/PR range (secrets, protected paths, owner sources,
+      # closed gates incl. the runtime probe, commit messages) and the handoff guard. Fail-closed;
+      # it never opens a gate and makes no network call.
       - name: Execution guard (server-side re-check)
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          if [ -f docs/execution/EXECUTION_STATE.json ]; then python scripts/exec_guard.py handoff; fi
-          if [ -n "$PR_BASE" ]; then python scripts/exec_guard.py range "$PR_BASE" "$GITHUB_SHA"; fi
+          HEAD_SHA="${PR_HEAD:-$GITHUB_SHA}"
+          if [ -n "$PR_BASE" ]; then BASE="$PR_BASE"
+          elif [ -n "$PUSH_BEFORE" ] && ! echo "$PUSH_BEFORE" | grep -Eq '^0+$'; then BASE="$PUSH_BEFORE"
+          else BASE="$(git merge-base origin/main "$HEAD_SHA")"; fi
+          if git cat-file -e "$HEAD_SHA:docs/execution/EXECUTION_STATE.json" 2>/dev/null; then
+            python scripts/exec_guard.py handoff "$HEAD_SHA"
+          fi
+          python scripts/exec_guard.py range "$BASE" "$HEAD_SHA"
 
       # 2026-11-14 CI stabilization (owner-approved): on SHA cd73081 this step
       # died in pip-audit's own pip self-upgrade BEFORE any scan

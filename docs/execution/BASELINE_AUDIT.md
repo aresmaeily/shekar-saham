@@ -46,3 +46,13 @@ Installer artifact at this SHA: id `14102072416`, `windows-installer-unsigned-7a
 
 ## Environment limits (not product defects)
 No Docker daemon, no Windows host, no Android SDK in this environment; no push permission.
+
+## 2026-12-14 — repository identity and delivery-package audit (directive 2026-12-14 §3–§4)
+- `aresmaeily/shekar-saham`: repo id 1319630577, owner aresmaeily, not a fork, default branch main = `7a41563968dc5ac5d57f5f3d7ac3a674e735ee58` (unchanged since 2026-11-14). Product identity: `RADAR_BOURSE_MASTER_HANDOFF.md` §1 ("historical/technical repository slug shekar-saham").
+- `Hhh1370/radar-bourse`: repo id 1414669740, created 2026-10-11, static PWA dashboard updated by a bot; `commit_get 7a41563…` → HTTP 422 "No commit found"; compare → 404. **Unrelated history — never a target for this patch.**
+- Connector permissions on both: pull only (push=false, admin=false).
+- Delivery zip sha256 `8cb4d0b510599a0c2d9392b2497aeeb86f3bba0d38ad1e5f0b52126ca8633ae4`; inner SHA256SUMS: patch/bundle/evidence OK.
+- Bundle verifies (sha1), single head `920dbc0`, requires `7a41563`. Commit order: `3808ef8` (parent 7a41563) → `920dbc0` (parent 3808ef8). `git am` of the patch on 7a41563 yields tree `7cee57c2…` = bundle head tree.
+- Changed files 7a41563..920dbc0: 46 (list in evidence `changed_files.txt`); no `data/`, `.db`, `.env`, owner-source or release-branch paths; no credential patterns in added lines (only runtime-built test strings/regex literals); CSP `'unsafe-inline'` appears only in assertions/docs forbidding it; gate defaults AI2_ENABLED "0", SCHEDULER_ENABLED "0" unchanged.
+- **Reproduction at 920dbc0 from a clean clone:** battery 3255/1/0 ✔; pyflakes ✔; pip-audit clean ✔; **e2e 8 passed / 1 FAILED** (22 x HTTP 429) ✘ — the delivered "9/9" did not reproduce → D-05; sweep default produced **64** checks (2 viewports), not 96 → claim corrected; guard 1.1.0 → REJECTED by independent QA.
+- Inconsistency found in the delivered records: EXECUTION_STATE.head_sha = 3808ef8 while the delivered head was 920dbc0 and the guard's own handoff passed it (guard defect R2-08 class, fixed in 1.3.0).

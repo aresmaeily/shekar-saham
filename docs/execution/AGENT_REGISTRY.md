@@ -1,3 +1,5 @@
+> **Superseded 2026-12-14 (owner directive §2):** one accountable lead programmer executes; the 17 governance roles are review checklists; independent QA is a separate read-only reviewer context (never self-certified). The six-agent table below is kept as history of the 2026-12-11 stage. Hooks now: pre-commit, pre-merge-commit, commit-msg, pre-push (EXEC-GUARD-1.3.0) + CI re-check. The product's governed Multi-Agent capability (AI-MA) is unaffected.
+
 # AGENT REGISTRY — six logical agents (EXEC-2026-12-11)
 
 Topology: Human Authority → Governor/Policy Gate (`scripts/exec_guard.py`, policy `EXEC-GUARD-1.0.0`) → Agent 1 Orchestrator → bounded specialists (agent-as-tool, max 2 levels, no peer-to-peer, no autonomous spawning) → evidence/artifacts (`docs/execution/`, local evidence bundle) → advisory result → owner approval.
