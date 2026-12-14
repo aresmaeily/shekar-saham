@@ -40,6 +40,9 @@ jobs:
 
       - name: Tests
         working-directory: backend
+        env:
+          # judged subject for the live-state records test: the PR head, never the synthetic merge commit
+          EXEC_GUARD_SUBJECT: ${{ github.event.pull_request.head.sha }}
         run: python -m pytest tests/ -q
 
       # EXEC-2026-12-14 (independent-QA R2-15 / NEW-R3-05): the lifecycle guard is client-side by
@@ -57,8 +60,16 @@ jobs:
           if [ -n "$PR_BASE" ]; then BASE="$PR_BASE"
           elif [ -n "$PUSH_BEFORE" ] && ! echo "$PUSH_BEFORE" | grep -Eq '^0+$'; then BASE="$PUSH_BEFORE"
           else BASE="$(git merge-base origin/main "$HEAD_SHA")"; fi
-          if git cat-file -e "$HEAD_SHA:docs/execution/EXECUTION_STATE.json" 2>/dev/null; then
-            python scripts/exec_guard.py handoff "$HEAD_SHA"
+          # records are judged on pull requests only (NEW-R4-03: squash / rebase / moved-main pushes to
+          # main cannot carry a follow-up records commit); deleting them in a PR is refused
+          if [ -n "$PR_HEAD" ]; then
+            if git cat-file -e "$PR_BASE:docs/execution/EXECUTION_STATE.json" 2>/dev/null \
+               && ! git cat-file -e "$PR_HEAD:docs/execution/EXECUTION_STATE.json" 2>/dev/null; then
+              echo "::error::docs/execution/EXECUTION_STATE.json deleted by this PR"; exit 1
+            fi
+            if git cat-file -e "$PR_HEAD:docs/execution/EXECUTION_STATE.json" 2>/dev/null; then
+              python scripts/exec_guard.py handoff "$PR_HEAD"
+            fi
           fi
           python scripts/exec_guard.py range "$BASE" "$HEAD_SHA"
 

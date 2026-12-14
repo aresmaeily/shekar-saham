@@ -261,7 +261,9 @@ def test_protected_refs_refused(repo, capsys, remote):
     assert _push(repo, capsys, f"refs/heads/x {tip} {remote} {Z}")[0] == 1
 
 
-def test_deletion_and_malformed_lines_refused(repo, capsys):
+def test_deletion_and_malformed_lines_refused(repo, capsys, monkeypatch):
+    # ref logic only: the tip probe (NEW-R4-04) needs a full backend and is covered by the `full` tests
+    monkeypatch.setattr(g, "runtime_gate_probe", lambda *a: [])
     tip = repo.git("rev-parse", "HEAD").strip()
     assert _push(repo, capsys, f"(delete) {Z} refs/heads/f {tip}")[0] == 1
     assert _push(repo, capsys, "garbage")[0] == 1
@@ -452,36 +454,48 @@ def test_range_subcommand_checks_each_commit(repo, capsys):
 
 
 def test_repository_execution_state_passes_handoff_guard(capsys):
-    """R2-13 / NEW-R3-05: the shipped records must pass the guard. On GitHub's PR merge commit the
-    PR head (second parent) is judged. On a code commit the records may lag by exactly that one
-    commit: state.head_sha must then be the newest code commit before HEAD (no unbounded skip)."""
+    """R2-13 / NEW-R3-05 / NEW-R4-03: the shipped records must pass the guard.
+    Subject = $EXEC_GUARD_SUBJECT (CI sets the PR head) else HEAD. On CI push events records are not
+    judged here (squash/rebase merges to main cannot carry a records commit; PRs are where they are
+    judged). On a code commit the records may lag by exactly that commit — and are still validated."""
+    import os
     if not (ROOT / ".git").exists() or not (ROOT / "docs/execution/EXECUTION_STATE.json").exists():
         pytest.skip("not a git checkout with execution records")
+    if os.environ.get("GITHUB_EVENT_NAME") == "push":
+        pytest.skip("CI push event: records are judged on the pull request (recorded, not silent)")
     live = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(live)  # fresh module: ROOT is the real repository, not a scratch repo
-    parents = live._git("rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
-    target = parents[1] if len(parents) == 2 else live._git("rev-parse", "HEAD").strip()
+    target = live._git("rev-parse", os.environ.get("EXEC_GUARD_SUBJECT") or "HEAD").strip()
     files = live._git("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", target).split("\0")
     is_code_commit = any(f and not (f.startswith(live.RECORDS_ONLY) and f.endswith(live.RECORD_SUFFIXES)) for f in files)
     if not is_code_commit:
         assert live.cmd_handoff(target) == 0, capsys.readouterr().out
         return
-    state = json.loads((live._blob(target, "docs/execution/EXECUTION_STATE.json") or b"{}").decode("utf-8"))
-    prev = live._git("rev-parse", f"{target}^").strip()
+    raw = live._blob(target, "docs/execution/EXECUTION_STATE.json")
+    assert raw is not None, "execution records missing at the subject commit"
+    state = json.loads(raw.decode("utf-8"))
     hs = state.get("head_sha", "")
     assert isinstance(hs, str) and live.HEX40.match(hs), "head_sha must be a 40-hex commit id"
-    lag = [p for _, p, _ in live._changes(hs, prev) if not (p.startswith(live.RECORDS_ONLY) and p.endswith(live.RECORD_SUFFIXES))]
+    parents = live._git("rev-list", "--parents", "-n", "1", target).split()[1:]
+    assert parents, "a root commit cannot carry lagging records"
+    lag = [p for _, p, _ in live._changes(hs, parents[0]) if not (p.startswith(live.RECORDS_ONLY) and p.endswith(live.RECORD_SUFFIXES))]
     assert not lag, f"records lag more than the current code commit: {lag[:3]}"
+    probs = [x for x in live.validate_state(state, parents[0]) if "stale" not in x]  # round-4 weakness 1
+    assert not probs, probs
 
 
 @pytest.mark.parametrize("rel,text", [
     ("Dockerfile", "ENV AI2_ENABLED 1\n"), (".env.example", "AI2_ENABLED=y\n"), ("deploy/run.env.example", "SCHEDULER_ENABLED=t\n"),
     (".env.sample", "RATE_LIMIT_ENABLED=f\n"), ("scripts/start.ps1", "[Environment]::SetEnvironmentVariable('AI2_ENABLED','1')\n"),
-    ("electron/src/boot.js", "process.env.AI2_ENABLED = '1'\n"), ("scripts/launch.py", "os.environ['SCHEDULER_ENABLED'] = 'yes'\n"),
+    ("electron/src/boot.js", "process.env.AI2_ENABLED = '1'\n"), ("scripts/launch.py", "import os\nos.environ['SCHEDULER_ENABLED'] = 'yes'\n"),
+    ("scripts/run_backend.py", 'import os\nos.environ["AI2_ENABLED"] = "1"\n'), ("electron/x.js", 'process.env["AI2_ENABLED"] = "1"\n'),
+    ("Makefile", "run:\n\tAI2_ENABLED=1 uvicorn app.main:app\n"), ("deploy/radar.service", "Environment=AI2_ENABLED=1\n"),
+    ("scripts/test/start.sh", "export AI2_ENABLED=1\n"),
 ])
-def test_NEW_R3_03_gate_spellings_and_file_kinds(repo, capsys, rel, text):
+def test_NEW_R3_03_R4_02_gate_spellings_and_file_kinds(repo, capsys, rel, text):
     repo.write(rel, text)
-    assert run(g.cmd_pre_commit, capsys)[0] == 1
+    rc, out, _ = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and any("gate set open" in p or "rate limiter disabled" in p for p in out["problems"]), out
 
 
 def test_NEW_R3_03_utf16_powershell_gate(repo, capsys):
@@ -489,11 +503,18 @@ def test_NEW_R3_03_utf16_powershell_gate(repo, capsys):
     assert run(g.cmd_pre_commit, capsys)[0] == 1
 
 
-@pytest.mark.parametrize("text", ["def f(s):\n    if True:\n        return 1\n", "x = 1\nis_live = True\n"])
-def test_B1_B2_constant_conditions_and_literal_gates_in_app_code(repo, capsys, text):
-    repo.write("backend/app/services/z.py", text)
-    rc, out, _ = run(g.cmd_pre_commit, capsys)
-    assert rc == 1 and any("constant condition" in p or "literal True" in p for p in out["problems"])
+@pytest.mark.parametrize("rel,text", [
+    ("backend/app/services/poller.py", "import time\n\n\ndef run():\n    while True:\n        time.sleep(1)\n"),
+    ("backend/app/services/ai2_note.py", "# NOTE: with AI2_ENABLED=1 the provider is called; default is 0.\nX = 1\n"),
+    ("backend/app/services/doc.py", '"""Setting AI2_ENABLED=1 is an owner act."""\nX = 1\n'),
+    ("backend/app/util/checksum.py", "def ok(a, b):\n    verified = True\n    return verified and a == b\n"),
+    ("backend/app/api/example.py", 'EXAMPLE = {"ai2_enabled": True, "scheduler_enabled": False}\n'),
+    ("frontend/status.js", "const demo = { ai2_enabled: true };\n// AI2_ENABLED=1 is never set here\n"),
+])
+def test_NEW_R4_01_no_false_positives_on_normal_engineering(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert not any("gate set open" in p or "constant condition" in p or "literal True" in p for p in out["problems"]), raw
 
 
 def test_handoff_rev_argument_reads_committed_records(repo, capsys):

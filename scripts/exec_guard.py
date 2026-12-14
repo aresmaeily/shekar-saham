@@ -49,7 +49,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-POLICY_VERSION = "EXEC-GUARD-1.4.0 (2026-12-14, independent-QA round-3 NEW-R3 fixes)"
+POLICY_VERSION = "EXEC-GUARD-1.5.0 (2026-12-14, independent-QA round-4 NEW-R4 fixes)"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ZERO = re.compile(r"^0+$")
 
@@ -93,14 +93,18 @@ TRUST_LABEL = re.compile(r"""data_trust_label["']?\s*(:\s*[A-Za-z_][\w.\[\]| ]*)
 # NEW-R3-03: pydantic's spellings (t/y/1/true/yes/on, f/n/0/false/no/off); separators "=", ":", ",", or
 # whitespace (Dockerfile `ENV X 1`, PowerShell SetEnvironmentVariable('X','1'))
 _TRUE, _FALSE = r"(1|t|true|y|yes|on)", r"(0|f|false|n|no|off)"
-_SEP = r"""[\"']?\s*(?:[:=,]|\s)\s*[\"']?\s*"""
-GATE_ENV_OPEN = re.compile(r"\b(AI2_ENABLED|SCHEDULER_ENABLED)\b" + _SEP + _TRUE + r"\b", re.I)
-LIMITER_OFF = re.compile(r"\bRATE_LIMIT_ENABLED\b" + _SEP + _FALSE + r"\b", re.I)
-CONFIG_FILE = re.compile(r"(^|/)([^/]*\.env(\.[^/]*)?|\.env[^/]*|[^/]+\.(ya?ml|toml|ini|cfg|conf|sh|ps1|psm1|bat|cmd|json|js|mjs|cjs|ts|py)|Dockerfile[^/]*|Procfile)$", re.I)
-NON_RUNTIME = re.compile(r"^(docs/|.*(^|/)tests?/|.*(^|/)test_[^/]*\.py$|e2e/)")
-# B1/B2: constant conditions and literal gate assignments in application code
-CONST_COND = re.compile(r"^\s*(if|elif|while)\s+(True|False|1|0|not\s+(True|False))\s*:")
-GATE_LITERAL = re.compile(r"\b(ai2_enabled|scheduler_enabled|live_verified|is_live|verified|rate_limit_enabled)\s*(=|:=|:\s*bool\s*=)\s*(True|1)\b|\bdef\s+is_verified_live\b")
+# NEW-R4-02: subscript forms os.environ["X"] = / process.env["X"] = (quote + "]" before the separator)
+_SEP = r"""[\"']?\]?\s*(?:[:=,]|\s)\s*[\"']?\s*"""
+# env-variable names are matched case-sensitively (NEW-R4-01: `{"ai2_enabled": True}` examples are not env writes)
+GATE_ENV_OPEN = re.compile(r"\b(AI2_ENABLED|SCHEDULER_ENABLED)\b" + _SEP + r"(?i:" + _TRUE + r")\b")
+LIMITER_OFF = re.compile(r"\bRATE_LIMIT_ENABLED\b" + _SEP + r"(?i:" + _FALSE + r")\b")
+CONFIG_FILE = re.compile(r"(^|/)(Makefile|[^/]+\.(service|mk)|[^/]*\.env(\.[^/]*)?|\.env[^/]*|[^/]+\.(ya?ml|toml|ini|cfg|conf|sh|ps1|psm1|bat|cmd|json|js|mjs|cjs|ts|py)|Dockerfile[^/]*|Procfile)$", re.I)
+# NEW-R4-05: only the test suites and docs are exempt, not any directory that happens to be called test/
+NON_RUNTIME = re.compile(r"^(docs/|backend/tests/|e2e/)")
+# NEW-R4-01 (round 4): the 1.4.0 CONST_COND / GATE_LITERAL shape rules were removed — they refused
+# legitimate code (9 existing `while True:` loops, comments, unrelated `verified` locals) while
+# trivially sidestepped; use-site regressions are caught by the product suite (e.g.
+# test_ai2_service::test_ai2_disabled_by_default_gates_before_transport) and gate VALUES by the probe.
 PY_ENV_WRITE = re.compile(r"(os\.environ\s*(\[|\.setdefault|\.update)|os\.putenv|setenv)\s*\(?[^\n]*\b(AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)\b")
 
 CONFIG = "backend/app/core/config.py"
@@ -335,7 +339,7 @@ def runtime_gate_probe(target: str, label: str) -> list[str]:
         tree = tmp / "tree"
         _export(target, tree)
         import secrets as _secrets
-        runs = [(cwd, ds) for cwd in (tree / "backend", tree) for ds in ("mock", None)]  # B8: product default is auto
+        runs = [(tree / "backend", "mock"), (tree / "backend", None), (tree, None)]  # B8: product default is auto (NEW-R4-06: 3 runs)
         for cwd, ds in runs:
             cwd.mkdir(parents=True, exist_ok=True)
             clean_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp / "home"), "BRSAPI_KEY": "",
@@ -371,6 +375,30 @@ def _touches_gate_surface(changes) -> bool:
     return any(path.startswith("backend/app/") for _, p, old in changes for path in filter(None, (p, old)))
 
 
+def _code_only(path: str, added: str, target: str) -> str:
+    """NEW-R4-01: judge gate/limiter values in CODE, not in comments or docstrings."""
+    if path.endswith(".py") and "\0" not in added:
+        blob = (_blob(target, path) or b"").decode("utf-8", "replace")
+        skip: set[str] = set()
+        try:
+            for node in ast.walk(ast.parse(blob)):
+                if isinstance(node, ast.Expr) and isinstance(getattr(node, "value", None), ast.Constant) \
+                        and isinstance(node.value.value, str):
+                    skip.update(l.strip() for l in blob.splitlines()[node.lineno - 1:node.end_lineno])
+        except (SyntaxError, ValueError, MemoryError, RecursionError):
+            pass
+        keep = []
+        for l in added.splitlines():
+            st = l.strip()
+            if not st or st.startswith("#") or st in skip:
+                continue
+            keep.append(re.sub(r"\s+#.*$", "", l) if "#" in l and not re.search(r"[\"'][^\"']*#", l) else l)
+        return "\n".join(keep)
+    if re.search(r"\.(js|mjs|cjs|ts)$", path):
+        return "\n".join(l for l in added.splitlines() if not l.strip().startswith(("//", "*", "/*")))
+    return added
+
+
 def check_change(base: str, target: str, label: str, lint: bool) -> tuple[list[str], list[str]]:
     changes = _changes(base, target)
     problems, notes = check_paths(changes), []
@@ -381,19 +409,14 @@ def check_change(base: str, target: str, label: str, lint: bool) -> tuple[list[s
         problems += scan_text_for_secrets(p, added)
         if p.endswith(".py") and TRUST_LABEL.search(added):
             problems.append(f"data_trust_label other than SYNTHETIC_OR_PAPER added in {p}")
-        views = [added, added.replace("\0", "")] if "\0" in added else [added]  # UTF-16 view (C9)
+        code = _code_only(p, added, target)
+        views = [code, code.replace("\0", "")] if "\0" in code else [code]  # UTF-16 view (C9)
         if CONFIG_FILE.search(p) and not NON_RUNTIME.match(p):
             if any(GATE_ENV_OPEN.search(v) for v in views):
                 problems.append(f"governance gate set open in {p}")
             if any(LIMITER_OFF.search(v) for v in views):
                 problems.append(f"rate limiter disabled in {p}")
-        if p.startswith("backend/app/") and p.endswith(".py"):
-            for ln in added.splitlines():
-                if CONST_COND.match(ln):
-                    problems.append(f"constant condition added in application code {p}: refused (gate use-sites must not be short-circuited)")
-                    break
-            if GATE_LITERAL.search(added):
-                problems.append(f"gate name assigned a literal True / is_verified_live redefined in {p}")
+
         if p.startswith("backend/app/") and p.endswith(".py") and PY_ENV_WRITE.search(added):  # application code only
             problems.append(f"application code writes a gate environment variable in {p}")
     gate_files = {CONFIG}
@@ -425,6 +448,8 @@ def cmd_pre_commit() -> int:
 
 def _check_commits(revs: list[str]) -> list[str]:
     problems = []
+    if revs:  # NEW-R4-04: the pushed tip is always probed (a two-commit env_file split cannot slip past)
+        problems += [f"tip {revs[-1][:12]}: {x}" for x in runtime_gate_probe(revs[-1], revs[-1][:12])]
     for c in revs:  # NEW-06: every pushed commit, not only the tip
         parents = _git("rev-list", "--parents", "-n", "1", c).split()[1:]
         for parent in parents or [EMPTY_TREE]:
@@ -549,7 +574,12 @@ def validate_state(state, head: str | None = None) -> list[str]:
         elif subprocess.run(["git", "merge-base", "--is-ancestor", hs, head], cwd=ROOT, capture_output=True).returncode != 0:
             problems.append(f"head_sha {hs[:12]} is not HEAD or an ancestor of HEAD")
         else:
-            after = [p for _, p, _ in _changes(hs, head)]
+            # NEW-R4-03: only the branch's own non-merge commits count; changes that arrive from
+            # origin/main through "Update branch" / a merge of main are not this branch's code
+            excl = ["--not", "refs/remotes/origin/main"] if subprocess.run(
+                ["git", "rev-parse", "-q", "--verify", "refs/remotes/origin/main"], cwd=ROOT, capture_output=True).returncode == 0 else []
+            own = _git("rev-list", "--no-merges", f"{hs}..{head}", *excl).split()
+            after = sorted({f for c in own for f in _git("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", c).split("\0") if f})
             stray = [p for p in after if not (p.startswith(RECORDS_ONLY) and p.endswith(RECORD_SUFFIXES))]
             if stray:
                 problems.append(f"head_sha {hs[:12]} is stale: later commits change non-record files ({len(stray)}, e.g. {stray[0]})")
