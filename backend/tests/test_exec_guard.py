@@ -524,3 +524,16 @@ def test_handoff_rev_argument_reads_committed_records(repo, capsys):
     rec = repo.commit("records")
     assert run(g.cmd_handoff, capsys, rec)[0] == 0
     assert run(g.cmd_handoff, capsys, head)[0] == 1  # no records at that commit
+
+
+@pytest.mark.parametrize("rel,text", [
+    ("docker-compose.yml", "services:\n  app:\n    environment:\n      ai2_enabled: \"1\"\n"), ("Dockerfile", "ENV ai2_enabled 1\n"),
+    (".env.example", "ai2_enabled=1\n"), ("electron/backend_service.js", "spawn(py, args, { env: { scheduler_enabled: '1' } })\n"),
+    ("deploy/radar.service", "Environment=ai2_enabled=1\n"), ("Makefile", "run:\n\tai2_enabled=1 uvicorn app.main:app\n"),
+    ("scripts/launch.py", "import os\nos.environ['ai2_enabled'] = '1'\n"), (".env.sample", "Ai2_Enabled=yes\n"),
+    (".env.template", "rate_limit_enabled=false\n"),
+])
+def test_NEW_R5_01_lowercase_env_names_outside_app_python(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, _ = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and any("gate set open" in p or "rate limiter disabled" in p for p in out["problems"]), out

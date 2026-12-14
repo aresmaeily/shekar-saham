@@ -3,7 +3,7 @@
  "branch": "exec/six-agent-2026-12-11",
  "base_sha": "7a41563968dc5ac5d57f5f3d7ac3a674e735ee58",
  "head_sha": "3861f433b6b4f526fd7e291bd6bc597d3d1b33ce",
- "policy_version": "EXEC-GUARD-1.5.0 (2026-12-14, independent-QA round-4 NEW-R4 fixes)",
+ "policy_version": "EXEC-GUARD-1.5.1 (2026-12-14, independent-QA round-5 NEW-R5-01 fix)",
  "stage": "EXEC-2026-12-14",
  "declared_complete": false,
  "gates": {
@@ -443,11 +443,24 @@
    "requirement": "EXEC-GUARD-1.5.0 (round-4 minimum list) + CI records check on PR head only",
    "status": "TESTED",
    "code_commit": "3861f433b6b4f526fd7e291bd6bc597d3d1b33ce",
-   "test_command": "python -m pytest backend/tests/test_exec_guard.py -q (root and backend/); exec_guard.py range 7a41563..HEAD; exec_guard.py handoff",
-   "test_result": "see HANDOFF (local, clean checkout)",
-   "evidence": "docs/execution/QA_GUARD_INDEPENDENT_ROUND4_2026-12-14.md (round-4 findings addressed); round-5 independent QA NOT RUN this stage",
-   "validation": "IND-QA: PENDING (round 5 running on this head)",
-   "next_action": "Independent QA round 5 on the delivered head; then CI step 'Execution guard' on the pushed SHA",
+   "test_command": "independent harness work/audit/qa_guard_round5_2026-12-14/ (~250 cases via real git commit/merge/push + CI simulations S1-S12)",
+   "test_result": "ACCEPT-WITH-NOTES; regression NEW-R5-01 (lower-case env names) Medium → fixed in T-GUARD-16; Low: NEW-R5-02..07",
+   "evidence": "docs/execution/QA_GUARD_INDEPENDENT_ROUND5_2026-12-14.md",
+   "validation": "IND-QA round 5 (verdict of record): ACCEPT-WITH-NOTES",
+   "next_action": "Track NEW-R5-02..07 (Low) in the next guard patch",
+   "owner_agent": "LEAD"
+  },
+  {
+   "id": "T-GUARD-16",
+   "phase": "P0-C",
+   "requirement": "EXEC-GUARD-1.5.1: NEW-R5-01 env names matched in any case outside backend/app Python; frontend/ exempt",
+   "status": "TESTED",
+   "code_commit": "3861f433b6b4f526fd7e291bd6bc597d3d1b33ce",
+   "test_command": "python -m pytest backend/tests/test_exec_guard.py -q (9 lower-case cases added); exec_guard.py range 7a41563..HEAD; handoff",
+   "test_result": "see HANDOFF final local results",
+   "evidence": "backend/tests/test_exec_guard.py::test_NEW_R5_01_*",
+   "validation": "IND-QA: NOT RE-RUN for the 1.5.1 delta (round 5 covered 1.5.0)",
+   "next_action": "Independent re-check of the 1.5.1 delta; CI step 'Execution guard' on the pushed SHA",
    "owner_agent": "LEAD"
   }
  ],

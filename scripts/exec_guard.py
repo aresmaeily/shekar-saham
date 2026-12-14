@@ -49,7 +49,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-POLICY_VERSION = "EXEC-GUARD-1.5.0 (2026-12-14, independent-QA round-4 NEW-R4 fixes)"
+POLICY_VERSION = "EXEC-GUARD-1.5.1 (2026-12-14, independent-QA round-5 NEW-R5-01 fix)"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ZERO = re.compile(r"^0+$")
 
@@ -98,9 +98,13 @@ _SEP = r"""[\"']?\]?\s*(?:[:=,]|\s)\s*[\"']?\s*"""
 # env-variable names are matched case-sensitively (NEW-R4-01: `{"ai2_enabled": True}` examples are not env writes)
 GATE_ENV_OPEN = re.compile(r"\b(AI2_ENABLED|SCHEDULER_ENABLED)\b" + _SEP + r"(?i:" + _TRUE + r")\b")
 LIMITER_OFF = re.compile(r"\bRATE_LIMIT_ENABLED\b" + _SEP + r"(?i:" + _FALSE + r")\b")
+# NEW-R5-01: pydantic-settings reads env names case-INsensitively, so outside backend/app Python
+# (env files, compose, Dockerfile, launchers, Electron, systemd, Makefile) names match in any case
+GATE_ENV_OPEN_ANYCASE = re.compile(r"\b(AI2_ENABLED|SCHEDULER_ENABLED)\b" + _SEP + _TRUE + r"\b", re.I)
+LIMITER_OFF_ANYCASE = re.compile(r"\bRATE_LIMIT_ENABLED\b" + _SEP + _FALSE + r"\b", re.I)
 CONFIG_FILE = re.compile(r"(^|/)(Makefile|[^/]+\.(service|mk)|[^/]*\.env(\.[^/]*)?|\.env[^/]*|[^/]+\.(ya?ml|toml|ini|cfg|conf|sh|ps1|psm1|bat|cmd|json|js|mjs|cjs|ts|py)|Dockerfile[^/]*|Procfile)$", re.I)
 # NEW-R4-05: only the test suites and docs are exempt, not any directory that happens to be called test/
-NON_RUNTIME = re.compile(r"^(docs/|backend/tests/|e2e/)")
+NON_RUNTIME = re.compile(r"^(docs/|backend/tests/|e2e/|frontend/)")  # frontend runs in the browser: it cannot set server env
 # NEW-R4-01 (round 4): the 1.4.0 CONST_COND / GATE_LITERAL shape rules were removed — they refused
 # legitimate code (9 existing `while True:` loops, comments, unrelated `verified` locals) while
 # trivially sidestepped; use-site regressions are caught by the product suite (e.g.
@@ -412,9 +416,11 @@ def check_change(base: str, target: str, label: str, lint: bool) -> tuple[list[s
         code = _code_only(p, added, target)
         views = [code, code.replace("\0", "")] if "\0" in code else [code]  # UTF-16 view (C9)
         if CONFIG_FILE.search(p) and not NON_RUNTIME.match(p):
-            if any(GATE_ENV_OPEN.search(v) for v in views):
+            app_py = p.startswith("backend/app/") and p.endswith(".py")
+            gate_rx, lim_rx = (GATE_ENV_OPEN, LIMITER_OFF) if app_py else (GATE_ENV_OPEN_ANYCASE, LIMITER_OFF_ANYCASE)
+            if any(gate_rx.search(v) for v in views):
                 problems.append(f"governance gate set open in {p}")
-            if any(LIMITER_OFF.search(v) for v in views):
+            if any(lim_rx.search(v) for v in views):
                 problems.append(f"rate limiter disabled in {p}")
 
         if p.startswith("backend/app/") and p.endswith(".py") and PY_ENV_WRITE.search(added):  # application code only
