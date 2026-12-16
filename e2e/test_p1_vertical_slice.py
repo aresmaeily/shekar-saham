@@ -16,6 +16,12 @@ import pytest
 
 from conftest import loopback_open, page_errors
 
+# Not-live synthetic family: DATA_SOURCE=mock gives "mock"; the product default (auto) with an unreachable or
+# unconfigured live source gives "mock_fallback" (Windows CI 3ffd390, run 49888399113). Both are generated data.
+MOCK_FAMILY = {"mock", "mock_fallback"}
+# First paint can wait on the default (auto) source's network attempts and /full's trade-hot fetch on CI hosts;
+# the assertions are about labels and values, not latency.
+SLOW_MS = 60000
 NOT_LIVE_LABEL = re.compile(r"(MOCK|SYNTHETIC|STALE|UNAVAILABLE|MIXED|NOT LIVE|UNVERIFIED)")
 
 
@@ -49,7 +55,7 @@ def chosen(base_url, launch):
 # ---- 1. launch: source identity, provenance, freshness, trust ---------------------------------
 def test_P1_launch_source_identity_and_provenance(launch):
     dt = launch["data_trust"]
-    assert dt["source"] == "mock" and dt["provider"] == "mock" and dt["data_source_config"] == "mock"
+    assert dt["source"] in MOCK_FAMILY and dt["provider"] == dt["source"] and dt["fallback_source"] == "mock"
     assert dt["state"] in {"mock", "synthetic"} and dt["trust_level"] == "synthetic"
     assert dt["is_live"] is False and dt["live_verified"] is False and dt["is_generated"] is True
     assert dt["warning"] and "not validated live" in dt["warning"]
@@ -69,7 +75,7 @@ def test_P1_market_session_is_tehran_and_consistent(launch):
 
 def test_P1_dashboard_shows_not_live_trust_label(base_url, page):
     page.goto("/")
-    page.wait_for_function("() => /(MOCK|SYNTHETIC|STALE|UNAVAILABLE|MIXED|NOT LIVE|UNVERIFIED|LIVE)/.test(document.querySelector('#trustText')?.textContent || '')")
+    page.wait_for_function("() => /(MOCK|SYNTHETIC|STALE|UNAVAILABLE|MIXED|NOT LIVE|UNVERIFIED|LIVE)/.test(document.querySelector('#trustText')?.textContent || '')", timeout=SLOW_MS)
     label = page.locator("#trustText").inner_text()
     assert NOT_LIVE_LABEL.search(label), label
     assert "LIVE" != label.strip()
@@ -93,7 +99,7 @@ def test_P1_symbol_payload_carries_trust_context(base_url, chosen):
     st, detail = _get(base_url, "/api/symbol/" + urllib_quote(chosen["symbol"]))
     dt = detail.get("data_trust")
     assert dt, "symbol payload has no data_trust"
-    assert dt["is_live"] is False and dt["live_verified"] is False and dt["source"] == "mock"
+    assert dt["is_live"] is False and dt["live_verified"] is False and dt["source"] in MOCK_FAMILY
     assert detail.get("trust_level") == "synthetic"
 
 
@@ -120,13 +126,13 @@ def test_P1_measurement_deterministic_for_same_snapshot(base_url, chosen):
 def test_P1_symbol_page_matches_api_and_is_trust_labelled(base_url, page, chosen):
     sym = chosen["symbol"]
     page.goto("/symbol/" + urllib_quote(sym))
-    page.wait_for_function("(s) => document.querySelector('#symTitle')?.textContent === s", arg=sym)
+    page.wait_for_function("(s) => document.querySelector('#symTitle')?.textContent === s", arg=sym, timeout=SLOW_MS)
     _, detail = _get(base_url, "/api/symbol/" + urllib_quote(sym))
     snap = detail.get("snapshot") or detail
     ui_price = page.locator("#hPrice").inner_text().strip()
     digits = re.sub(r"[^\d]", "", ui_price.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")))
     assert digits and int(digits) == int(round(float(snap["pl"]))), (ui_price, snap["pl"])
-    page.wait_for_selector("#symTrust")
+    page.wait_for_function("() => /اعتماد: (MOCK|SYNTHETIC|STALE|UNAVAILABLE|MIXED|UNVERIFIED)/.test(document.querySelector('#symTrust')?.textContent || '')", timeout=SLOW_MS)
     label = page.locator("#symTrust").inner_text()
     assert NOT_LIVE_LABEL.search(label), label
     assert not page_errors(page)
@@ -134,7 +140,7 @@ def test_P1_symbol_page_matches_api_and_is_trust_labelled(base_url, page, chosen
 
 def test_P1_unknown_symbol_page_labelled_unavailable(base_url, page):
     page.goto("/symbol/" + urllib_quote("نمادناموجود۹۹"))
-    page.wait_for_function("() => /UNAVAILABLE/.test(document.querySelector('#symTrust')?.textContent || '')")
+    page.wait_for_function("() => /UNAVAILABLE/.test(document.querySelector('#symTrust')?.textContent || '')", timeout=SLOW_MS)
     assert page.locator("#hPrice").inner_text().strip() in {"—", ""}
 
 
