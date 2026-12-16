@@ -59,6 +59,11 @@ def test_P1_launch_source_identity_and_provenance(launch):
     assert dt["state"] in {"mock", "synthetic"} and dt["trust_level"] == "synthetic"
     assert dt["is_live"] is False and dt["live_verified"] is False and dt["is_generated"] is True
     assert dt["warning"] and "not validated live" in dt["warning"]
+    if dt["source"] == "mock_fallback":  # T-P1-F02: a fallback always says why, in a bounded vocabulary
+        assert dt["error_code"] and all(
+            re.match(r"^(tsetmc|brsapi): [a-z_]+(:\d{3})?|^(tsetmc|brsapi): no API key configured|^(tsetmc|brsapi): error:\w+", part)
+            for part in dt["error_code"].split("; ")), dt["error_code"]
+        assert not dt["error_code"].endswith(": ")
     assert isinstance(dt["timestamp"], (int, float)) and isinstance(dt["checked_at"], (int, float))
     assert dt["timestamp"] <= dt["checked_at"] and dt["future_timestamp"] is False
     assert 0 <= dt["age_sec"] < dt["stale_after_sec"] and dt["stale"] is False
