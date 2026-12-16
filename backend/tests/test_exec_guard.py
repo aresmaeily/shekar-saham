@@ -537,3 +537,75 @@ def test_NEW_R5_01_lowercase_env_names_outside_app_python(repo, capsys, rel, tex
     repo.write(rel, text)
     rc, out, _ = run(g.cmd_pre_commit, capsys)
     assert rc == 1 and any("gate set open" in p or "rate limiter disabled" in p for p in out["problems"]), out
+
+
+# ---- EXEC-GUARD 1.5.2: independent-QA round-6 findings (QA_GUARD_INDEPENDENT_ROUND6_2026-12-16.md) ----------
+_R6_REFUSE = [
+    # NEW-R6-01: default / fallback / indirection forms that resolve open
+    ("docker-compose.yml", "services:\n  app:\n    environment:\n      AI2_ENABLED: ${AI2_ENABLED:-1}\n"),       # SUB1
+    ("electron/backend_service.js", "const env = {\n  AI2_ENABLED: process.env.AI2_ENABLED || '1',\n};\n"),        # SUB2
+    ("start.sh", 'export SCHEDULER_ENABLED="${SCHEDULER_ENABLED:-1}"\n'),                                            # SUB3
+    ("Dockerfile", "ARG ON=1\nENV AI2_ENABLED=$ON\n"),                                                                # SUB4
+    ("scripts/launch.ps1", "if (-not $env:AI2_ENABLED) { $env:AI2_ENABLED = $one }\n"),                             # SUB5
+    ("electron/x.js", "process.env['SCHEDULER_ENABLED'] = flag;\n"),
+    ("scripts/launch.py", "import os\nos.environ['AI2_ENABLED'] = value\n"),
+    ("docker-compose.yml", "x:\n  RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-0}\n"),
+    ("electron/installer.nsh", "WriteRegExpandStr HKCU \"Environment\" \"AI2_ENABLED\" \"1\"\n"),                  # EXT1
+    # NEW-R6-02 / NEW-R5-03: env-file lines anywhere (frontend/ non-browser files, extension-less files)
+    ("frontend/deploy.env.example", "AI2_ENABLED=1\n"),                                                               # FE1
+    ("deploy/defaults", "AI2_ENABLED=1\n"),                                                                           # EF1
+    ("deploy/defaults", "scheduler_enabled=yes\n"),                                                                   # EF2
+    # NEW-R5-04: comment tricks in JS
+    ("electron/main.js", "/* dev */ process.env.AI2_ENABLED='1';\n"),                                                 # CS1
+    ("electron/main.js", '/* a\n*/ process.env.SCHEDULER_ENABLED="1";\n'),                                           # CS2
+]
+
+
+@pytest.mark.parametrize("rel,text", _R6_REFUSE)
+def test_R6_gate_opening_forms_refused(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and out["problems"], raw
+
+
+def test_R5_04_docstring_line_equal_to_code_line_refused(repo, capsys):  # CS3
+    repo.write("scripts/launch.py", 'import os\n"""\nos.environ["AI2_ENABLED"] = "1"\n"""\nos.environ["AI2_ENABLED"] = "1"\n')
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and any("gate set open" in p for p in out["problems"]), raw
+
+
+@pytest.mark.parametrize("code", [
+    "if os.getenv('RADAR_PROFILE') == 'prod':\n    object.__setattr__(settings, 'ai2_enabled', True)\n",        # CO-A
+    "if date.today() > LAUNCH:\n    settings.__dict__['scheduler_enabled'] = True\n",                               # CO-B
+    "if DATA_SOURCE == 'tsetmc':\n    os.environ['ai2_enabled'] = '1'\n",                                            # CO-C
+])
+def test_R5_02_conditional_settings_mutation_in_app_refused(repo, capsys, code):
+    repo.write("backend/app/core/boot_extra.py", "import os\nfrom datetime import date\n" + code)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and any("mutates a gate setting" in p or "writes a gate environment" in p for p in out["problems"]), raw
+
+
+def test_R6_05_trust_label_subscript_form_refused(repo, capsys):
+    repo.write("backend/app/services/extra.py", "ctx = {}\nctx['data_trust_" + "label'] = 'VERIFIED_LIVE'\n")
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and any("data_trust_label" in p for p in out["problems"]), raw
+
+
+def test_R6_06_owner_source_case_variant_refused(repo, capsys):
+    repo.write("docs/governance/Amendment_Sources_2026-10-02/roadmap.md", "x\n")
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and any("immutable owner source" in p for p in out["problems"]), raw
+
+
+@pytest.mark.parametrize("rel,text", [
+    ("electron/backend_service.js", "const env = {\n  AI2_ENABLED: process.env.AI2_ENABLED || '0',\n  SCHEDULER_ENABLED: process.env.SCHEDULER_ENABLED ?? \"0\",\n};\n"),
+    ("docker-compose.yml", "x:\n  AI2_ENABLED: ${AI2_ENABLED:-0}\n  SCHEDULER_ENABLED: ${SCHEDULER_ENABLED}\n  RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-1}\n"),
+    ("scripts/launch.ps1", "$env:AI2_ENABLED = '0'\n"),
+    ("frontend/js/modules/render/ai2_studio.js", "const enabled = Boolean(j.ai2_enabled);\nconst x = { ai2_enabled: true };\n"),
+    ("scripts/check.py", "import os\nif os.environ.get('AI2_ENABLED') == '1':\n    raise SystemExit('ai2 must stay closed')\n"),
+    ("electron/main.js", "// process.env.AI2_ENABLED = '1' is forbidden\nconst url = 'http://127.0.0.1:8000';\n"),
+])
+def test_R6_closed_and_benign_forms_still_pass(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 0, raw

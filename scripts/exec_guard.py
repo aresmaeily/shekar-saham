@@ -49,7 +49,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-POLICY_VERSION = "EXEC-GUARD-1.5.1 (2026-12-14, independent-QA round-5 NEW-R5-01 fix)"
+POLICY_VERSION = "EXEC-GUARD-1.5.2 (2026-12-16, independent-QA round-6 fixes NEW-R6-01/02/03/05/06/07, NEW-R5-02/03/04)"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ZERO = re.compile(r"^0+$")
 
@@ -88,7 +88,7 @@ PLACEHOLDER = re.compile(r"^(|[\"']{2}|<[^>]*>|\$\{[^}]*\}|none|null|false|true|
                          r"(your|change|replace|example|dummy|placeholder|todo|insert|put|set)([_-][a-z]+)*)$", re.I)
 URL_CRED = re.compile(r"://[^/\s:@]+:([^@\s]+)@")
 # R2-04: dict, keyword and annotated forms; an f-string interpolation is not a label value
-TRUST_LABEL = re.compile(r"""data_trust_label["']?\s*(:\s*[A-Za-z_][\w.\[\]| ]*)?\s*[:=]\s*[rbuRBU]?["'](?!SYNTHETIC_OR_PAPER["'])(?!\{)""")
+TRUST_LABEL = re.compile(r"""data_trust_label["']?\]?\s*(:\s*[A-Za-z_][\w.\[\]| ]*)?\s*[:=]\s*[rbuRBU]?["'](?!SYNTHETIC_OR_PAPER["'])(?!\{)""")
 # R2-03: gate values outside Python (env templates, compose, CI, shell, installer) and env writes in app code
 # NEW-R3-03: pydantic's spellings (t/y/1/true/yes/on, f/n/0/false/no/off); separators "=", ":", ",", or
 # whitespace (Dockerfile `ENV X 1`, PowerShell SetEnvironmentVariable('X','1'))
@@ -102,14 +102,39 @@ LIMITER_OFF = re.compile(r"\bRATE_LIMIT_ENABLED\b" + _SEP + r"(?i:" + _FALSE + r
 # (env files, compose, Dockerfile, launchers, Electron, systemd, Makefile) names match in any case
 GATE_ENV_OPEN_ANYCASE = re.compile(r"\b(AI2_ENABLED|SCHEDULER_ENABLED)\b" + _SEP + _TRUE + r"\b", re.I)
 LIMITER_OFF_ANYCASE = re.compile(r"\bRATE_LIMIT_ENABLED\b" + _SEP + _FALSE + r"\b", re.I)
-CONFIG_FILE = re.compile(r"(^|/)(Makefile|[^/]+\.(service|mk)|[^/]*\.env(\.[^/]*)?|\.env[^/]*|[^/]+\.(ya?ml|toml|ini|cfg|conf|sh|ps1|psm1|bat|cmd|json|js|mjs|cjs|ts|py)|Dockerfile[^/]*|Procfile)$", re.I)
+# NEW-R6-01: installer / registry / script hosts (NSIS .nsh/.nsi, Inno .iss, .reg, VBScript, .psd1, plists) are scanned too
+CONFIG_FILE = re.compile(r"(^|/)(Makefile|[^/]+\.(service|mk)|[^/]*\.env(\.[^/]*)?|\.env[^/]*|[^/]+\.(ya?ml|toml|ini|cfg|conf|sh|ps1|psm1|psd1|bat|cmd|json|js|mjs|cjs|ts|py|nsh|nsi|iss|reg|vbs|wsf|plist|properties|desktop|xml)|Dockerfile[^/]*|Containerfile[^/]*|Procfile)$", re.I)
+_GATES = r"(AI2_ENABLED|SCHEDULER_ENABLED)"
+_CLOSED_V = r"""["']?\s*(0|f|false|n|no|off)\s*["']?"""
+_OPEN_V = r"""["']?\s*(1|t|true|y|yes|on)\s*["']?"""
+# NEW-R6-01: default / fallback / indirection forms that RESOLVE open (shell, compose, Node, PowerShell, Dockerfile)
+GATE_INDIRECT_OPEN = [
+    re.compile(r"\$\{\s*" + _GATES + r"\s*:?[-=](?!" + _CLOSED_V + r"\})", re.I),
+    re.compile(r"\$\{\s*RATE_LIMIT_ENABLED\s*:?[-=](?!" + _OPEN_V + r"\})", re.I),
+    re.compile(r"process\.env(\.|\[\s*[\"'`])" + _GATES + r"[\"'`]?\]?\s*(\|\||\?\?)(?!\s*" + _CLOSED_V + r"(?![\w.$]))", re.I),
+    re.compile(r"process\.env(\.|\[\s*[\"'`])RATE_LIMIT_ENABLED[\"'`]?\]?\s*(\|\||\?\?)(?!\s*" + _OPEN_V + r"(?![\w.$]))", re.I),
+    # NAME = $VAR / NAME=${OTHER} / $env:NAME = $one — anything but a self-reference ${NAME...} or $env:NAME
+    re.compile(r"\b" + _GATES + r"""\b["'`]?\]?\s*(?:=|:|\s)\s*["']?\$(?!\{?\s*(?:env:)?(?:AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)\b)""", re.I),
+    re.compile(r"\bRATE_LIMIT_ENABLED\b[\"'`]?\]?\s*(?:=|:|\s)\s*[\"']?\$(?!\{?\s*(?:env:)?RATE_LIMIT_ENABLED\b)", re.I),
+    # os.environ[...] / process.env.X assignment from anything that is not a literal closed value
+    re.compile(r"(os\.environ\s*\[\s*[\"']|process\.env(\.|\[\s*[\"'`]))" + _GATES + r"""[\"'`]?\]?\s*=(?!=)(?!\s*""" + _CLOSED_V + r"\s*(;|$|\)|,))", re.I | re.M),
+]
+# NEW-R6-02 / NEW-R5-03: an env-file style line opening a gate is refused in ANY file outside docs/tests,
+# whatever its name or directory (compose `env_file:` / pydantic `env_file=` can load any path)
+ENV_LINE_OPEN = re.compile(r"^\s*(export\s+|set\s+)?" + _GATES + r"\s*=\s*" + _OPEN_V + r"\s*(#.*)?$", re.I | re.M)
+ENV_LINE_LIMITER_OFF = re.compile(r"^\s*(export\s+|set\s+)?RATE_LIMIT_ENABLED\s*=\s*" + _CLOSED_V + r"\s*(#.*)?$", re.I | re.M)
+# NEW-R5-02: settings mutation by attribute / __dict__ / setattr in application code (conditional or not)
+PY_SETTINGS_MUTATION = re.compile(r"(object\.__setattr__|\bsetattr\s*\(|__dict__|\bvars\s*\()[^\n]*\b(ai2_enabled|scheduler_enabled|rate_limit_enabled)\b", re.I)
 # NEW-R4-05: only the test suites and docs are exempt, not any directory that happens to be called test/
-NON_RUNTIME = re.compile(r"^(docs/|backend/tests/|e2e/|frontend/)")  # frontend runs in the browser: it cannot set server env
+NON_RUNTIME = re.compile(r"^(docs/|backend/tests/|e2e/)")
+# NEW-R6-02: only browser-executed frontend assets are exempt from the env-name rules (they cannot set server env);
+# any other file under frontend/ (env files, yaml, json, scripts) is judged like the rest of the tree
+FRONTEND_BROWSER = re.compile(r"^frontend/.*\.(js|mjs|css|html|htm|svg|webmanifest|map)$", re.I)
 # NEW-R4-01 (round 4): the 1.4.0 CONST_COND / GATE_LITERAL shape rules were removed — they refused
 # legitimate code (9 existing `while True:` loops, comments, unrelated `verified` locals) while
 # trivially sidestepped; use-site regressions are caught by the product suite (e.g.
 # test_ai2_service::test_ai2_disabled_by_default_gates_before_transport) and gate VALUES by the probe.
-PY_ENV_WRITE = re.compile(r"(os\.environ\s*(\[|\.setdefault|\.update)|os\.putenv|setenv)\s*\(?[^\n]*\b(AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)\b")
+PY_ENV_WRITE = re.compile(r"(os\.environ\s*(\[|\.setdefault|\.update)|os\.putenv|setenv)\s*\(?[^\n]*\b(AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)\b", re.I)  # NEW-R5-02: any case
 
 CONFIG = "backend/app/core/config.py"
 GATE_SETTINGS = {"ai2_enabled": ("AI2_ENABLED", "0"), "scheduler_enabled": ("SCHEDULER_ENABLED", "0")}
@@ -182,7 +207,7 @@ def check_paths(changes) -> list[str]:
     problems = []
     for st, p, old in changes:
         for path in filter(None, (p, old)):
-            if path.startswith(IMMUTABLE_PREFIXES):
+            if path.lower().startswith(tuple(x.lower() for x in IMMUTABLE_PREFIXES)):  # NEW-R6-06
                 problems.append(f"immutable owner source changed (status {st}) without a recorded migration decision: {path}")
         if st == "D":
             continue
@@ -348,6 +373,9 @@ def runtime_gate_probe(target: str, label: str) -> list[str]:
             cwd.mkdir(parents=True, exist_ok=True)
             clean_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp / "home"), "BRSAPI_KEY": "",
                          "RADAR_DATA_DIR": str(tmp / "data"), "PYTHONDONTWRITEBYTECODE": "1", "NO_NETWORK": "1"}
+            for k in ("SYSTEMROOT", "SystemRoot", "WINDIR", "TEMP", "TMP"):  # NEW-R6-07: Windows Python needs these
+                if os.environ.get(k):
+                    clean_env[k] = os.environ[k]
             if ds:
                 clean_env["DATA_SOURCE"] = ds
             marker = _secrets.token_hex(12)  # B10: a pre-printed fake result cannot know it
@@ -379,18 +407,58 @@ def _touches_gate_surface(changes) -> bool:
     return any(path.startswith("backend/app/") for _, p, old in changes for path in filter(None, (p, old)))
 
 
+def _strip_js_comments(text: str) -> str:
+    """NEW-R5-04: remove /* ... */ (also across lines) and // comments, keeping code that shares a line."""
+    out, i, n, in_block, quote = [], 0, len(text), False, None
+    while i < n:
+        c, nx = text[i], text[i + 1] if i + 1 < n else ""
+        if in_block:
+            if c == "*" and nx == "/":
+                in_block, i = False, i + 2
+                continue
+            if c == "\n":
+                out.append(c)
+            i += 1
+            continue
+        if quote:
+            out.append(c)
+            if c == "\\" and nx:
+                out.append(nx); i += 2; continue
+            if c == quote or c == "\n":
+                quote = None
+            i += 1
+            continue
+        if c in "\"'`":
+            quote = c
+        elif c == "/" and nx == "*":
+            in_block, i = True, i + 2
+            continue
+        elif c == "/" and nx == "/" and (not out or out[-1] != ":"):  # keep URLs like http://
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def _code_only(path: str, added: str, target: str) -> str:
     """NEW-R4-01: judge gate/limiter values in CODE, not in comments or docstrings."""
     if path.endswith(".py") and "\0" not in added:
         blob = (_blob(target, path) or b"").decode("utf-8", "replace")
-        skip: set[str] = set()
+        lines = blob.splitlines()
+        doc_lines: set[int] = set()
         try:
             for node in ast.walk(ast.parse(blob)):
                 if isinstance(node, ast.Expr) and isinstance(getattr(node, "value", None), ast.Constant) \
                         and isinstance(node.value.value, str):
-                    skip.update(l.strip() for l in blob.splitlines()[node.lineno - 1:node.end_lineno])
+                    doc_lines.update(range(node.lineno - 1, node.end_lineno))
         except (SyntaxError, ValueError, MemoryError, RecursionError):
             pass
+        # NEW-R5-04: a line is skipped as docstring only if its text occurs NOWHERE as a code line
+        doc_text = {lines[i].strip() for i in doc_lines if i < len(lines)}
+        code_text = {l.strip() for i, l in enumerate(lines) if i not in doc_lines}
+        skip = doc_text - code_text
         keep = []
         for l in added.splitlines():
             st = l.strip()
@@ -399,7 +467,12 @@ def _code_only(path: str, added: str, target: str) -> str:
             keep.append(re.sub(r"\s+#.*$", "", l) if "#" in l and not re.search(r"[\"'][^\"']*#", l) else l)
         return "\n".join(keep)
     if re.search(r"\.(js|mjs|cjs|ts)$", path):
-        return "\n".join(l for l in added.splitlines() if not l.strip().startswith(("//", "*", "/*")))
+        # judge the whole new blob's code, so a block comment opened on an earlier line cannot hide a later one
+        added_set = {l.strip() for l in added.splitlines() if l.strip()}
+        blob = (_blob(target, path) or b"").decode("utf-8", "replace")
+        stripped = _strip_js_comments(blob).splitlines()
+        raw = blob.splitlines()
+        return "\n".join(c for r, c in zip(raw, stripped) if r.strip() in added_set and c.strip())
     return added
 
 
@@ -415,13 +488,21 @@ def check_change(base: str, target: str, label: str, lint: bool) -> tuple[list[s
             problems.append(f"data_trust_label other than SYNTHETIC_OR_PAPER added in {p}")
         code = _code_only(p, added, target)
         views = [code, code.replace("\0", "")] if "\0" in code else [code]  # UTF-16 view (C9)
-        if CONFIG_FILE.search(p) and not NON_RUNTIME.match(p):
-            app_py = p.startswith("backend/app/") and p.endswith(".py")
+        app_py = p.startswith("backend/app/") and p.endswith(".py")
+        if CONFIG_FILE.search(p) and not NON_RUNTIME.match(p) and not FRONTEND_BROWSER.match(p):
             gate_rx, lim_rx = (GATE_ENV_OPEN, LIMITER_OFF) if app_py else (GATE_ENV_OPEN_ANYCASE, LIMITER_OFF_ANYCASE)
             if any(gate_rx.search(v) for v in views):
                 problems.append(f"governance gate set open in {p}")
             if any(lim_rx.search(v) for v in views):
                 problems.append(f"rate limiter disabled in {p}")
+            if not app_py and any(rx.search(v) for rx in GATE_INDIRECT_OPEN for v in views):
+                problems.append(f"governance gate or limiter set through a default/fallback/variable that is not a literal closed value in {p}")
+        if not NON_RUNTIME.match(p) and not FRONTEND_BROWSER.match(p) and not app_py and \
+                any(ENV_LINE_OPEN.search(v) or ENV_LINE_LIMITER_OFF.search(v) for v in views) and \
+                f"governance gate set open in {p}" not in problems and f"rate limiter disabled in {p}" not in problems:
+            problems.append(f"env-file line opens a governance gate or disables the limiter in {p} (any file can be loaded via env_file)")
+        if app_py and PY_SETTINGS_MUTATION.search(code):
+            problems.append(f"application code mutates a gate setting by attribute/__dict__/setattr in {p}")
 
         if p.startswith("backend/app/") and p.endswith(".py") and PY_ENV_WRITE.search(added):  # application code only
             problems.append(f"application code writes a gate environment variable in {p}")

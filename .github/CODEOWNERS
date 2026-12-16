@@ -1,0 +1,9 @@
+# NEW-R6-03 (EXEC-GUARD 1.5.2): changes to the execution guard, its hooks, CI workflows and the
+# execution records need the owner's review. This is enforced only once the owner turns on
+# "Require review from Code Owners" in a ruleset / branch protection for main (OWNER-GATED).
+/scripts/exec_guard.py      @aresmaeily
+/.githooks/                 @aresmaeily
+/.github/                   @aresmaeily
+/.gitattributes             @aresmaeily
+/docs/execution/            @aresmaeily
+/backend/app/core/config.py @aresmaeily
