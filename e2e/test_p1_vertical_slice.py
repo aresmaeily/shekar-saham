@@ -125,10 +125,15 @@ def test_P1_measurement_deterministic_for_same_snapshot(base_url, chosen):
 # ---- 4. API / UI consistency on the standalone symbol page -------------------------------------
 def test_P1_symbol_page_matches_api_and_is_trust_labelled(base_url, page, chosen):
     sym = chosen["symbol"]
-    page.goto("/symbol/" + urllib_quote(sym))
+    # compare the UI with the exact payload THIS page received (a separate API call can land after a
+    # mock poll and see a newer snapshot — Windows CI 7cdd7ce run 49890437656)
+    with page.expect_response(lambda r: "/api/symbol/" in r.url and r.url.split("?")[0].endswith("/full"),
+                              timeout=SLOW_MS) as got:
+        page.goto("/symbol/" + urllib_quote(sym))
+    detail = got.value.json()
     page.wait_for_function("(s) => document.querySelector('#symTitle')?.textContent === s", arg=sym, timeout=SLOW_MS)
-    _, detail = _get(base_url, "/api/symbol/" + urllib_quote(sym))
     snap = detail.get("snapshot") or detail
+    assert detail.get("data_trust", {}).get("is_live") is False
     ui_price = page.locator("#hPrice").inner_text().strip()
     digits = re.sub(r"[^\d]", "", ui_price.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")))
     assert digits and int(digits) == int(round(float(snap["pl"]))), (ui_price, snap["pl"])
