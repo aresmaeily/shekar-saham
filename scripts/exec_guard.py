@@ -49,7 +49,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-POLICY_VERSION = "EXEC-GUARD-1.5.3 (2026-12-16, independent-QA round-7 required fixes NEW-R7-02/03/05 + NEW-R7-04 subset)"
+POLICY_VERSION = "EXEC-GUARD-1.5.4 (2026-12-17, independent-QA round-8 fixes NEW-R8-02 env_file allow-list, NEW-R8-01, NEW-R8-03)"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ZERO = re.compile(r"^0+$")
 
@@ -105,6 +105,8 @@ LIMITER_OFF_ANYCASE = re.compile(r"\bRATE_LIMIT_ENABLED\b" + _SEP + _FALSE + r"\
 # NEW-R6-01: installer / registry / script hosts (NSIS .nsh/.nsi, Inno .iss, .reg, VBScript, .psd1, plists) are scanned too
 CONFIG_FILE = re.compile(r"(^|/)(Makefile|[^/]+\.(service|mk)|[^/]*\.env(\.[^/]*)?|\.env[^/]*|[^/]+\.(ya?ml|toml|ini|cfg|conf|sh|ps1|psm1|psd1|bat|cmd|json|js|mjs|cjs|ts|py|nsh|nsi|iss|reg|vbs|wsf|plist|properties|desktop|xml)|Dockerfile[^/]*|Containerfile[^/]*|Procfile)$", re.I)
 _GATES = r"(AI2_ENABLED|SCHEDULER_ENABLED)"
+_ANY_GATE = r"(AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)"
+_PS_WRITERS = r"\b(New-Item|Set-Content|Add-Content|New-ItemProperty|Set-ItemProperty)"
 _CLOSED_V = r"""["']?\s*(0|f|false|n|no|off)\s*["']?"""
 _OPEN_V = r"""["']?\s*(1|t|true|y|yes|on)\s*["']?"""
 # NEW-R6-01: default / fallback / indirection forms that RESOLVE open (shell, compose, Node, PowerShell, Dockerfile)
@@ -119,6 +121,14 @@ GATE_INDIRECT_OPEN = [
     # os.environ[...] / process.env.X assignment from anything that is not a literal closed value
     # NEW-R7-04: Makefile ?= := ::= +=, ${GATE:+...}, backticks, %VAR%, PowerShell SetEnvironmentVariable / Set-Item
     re.compile(r"\b" + _GATES + r"\s*(\?=|::=|:=|\+=)(?!\s*" + _CLOSED_V + r"\s*(#.*)?$)", re.I | re.M),
+    # NEW-R8-03: Makefile shell assignment `!=` (value is a command), PowerShell ${env:GATE} = / New-Item Env:,
+    # batch `setx GATE <non-literal>`
+    re.compile(r"\b(AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)\s*!=", re.I),
+    re.compile(r"\$\{\s*env:" + _GATES + r"\s*\}\s*=(?!=)(?!\s*" + _CLOSED_V + r"\s*(;|$|#))", re.I | re.M),
+    re.compile(r"\$\{\s*env:RATE_LIMIT_ENABLED\s*\}\s*=(?!=)(?!\s*" + _OPEN_V + r"\s*(;|$|#))", re.I | re.M),
+    re.compile(_PS_WRITERS + r"\b[^\n]*\b" + _ANY_GATE + r"\b", re.I),
+    re.compile(r"\bsetx\s+(/m\s+)?[\"']?" + _GATES + r"[\"']?\s+(?!" + _CLOSED_V + r"(\s|$))", re.I),
+    re.compile(r"\bsetx\s+(/m\s+)?[\"']?RATE_LIMIT_ENABLED[\"']?\s+(?!" + _OPEN_V + r"(\s|$))", re.I),
     re.compile(r"\bRATE_LIMIT_ENABLED\s*(\?=|::=|:=|\+=)(?!\s*" + _OPEN_V + r"\s*(#.*)?$)", re.I | re.M),
     re.compile(r"\$\{\s*(AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)\s*:?\+", re.I),
     re.compile(r"\b(AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)\b[\"']?\s*(?:=|:)\s*[\"']?\s*(`|%[^%\s]+%|!\w+!)", re.I),
@@ -131,6 +141,86 @@ GATE_INDIRECT_OPEN = [
 # whatever its name or directory (compose `env_file:` / pydantic `env_file=` can load any path)
 ENV_LINE_OPEN = re.compile(r"^\s*(export\s+|set\s+)?" + _GATES + r"\s*=\s*" + _OPEN_V + r"\s*(#.*)?$", re.I | re.M)
 ENV_LINE_LIMITER_OFF = re.compile(r"^\s*(export\s+|set\s+)?RATE_LIMIT_ENABLED\s*=\s*" + _CLOSED_V + r"\s*(#.*)?$", re.I | re.M)
+# NEW-R8-02 (1.5.4): env-file REFERENCES are allow-listed. pydantic `env_file=` / `_env_file=`, compose
+# `env_file:` (scalar, flow list, block list, long `path:` form), `--env-file`, python-dotenv load_dotenv()/
+# dotenv_values() may only name these paths; anything else (a fixture under e2e/ or backend/tests/, a variable)
+# is refused, because the env-line rule cannot see every file that might be loaded.
+ENV_FILE_ALLOWED = {".env", "./.env", ".env.example", "./.env.example"}
+_PY_ENV_FILE = re.compile(r"\b_?env_file\s*=\s*(?P<v>[^\n]*)")
+_DOTENV_CALL = re.compile(r"\b(load_dotenv|dotenv_values)\s*\((?P<v>[^\n]*)")
+_CLI_ENV_FILE = re.compile(r"--env-file(?:\s*=\s*|\s+)(?P<v>[^\s;&|]+)")
+_YAML_ENV_FILE = re.compile(r"^(?P<ind>\s*)-?\s*env_file\s*:\s*(?P<v>[^#\n]*)", re.M)
+_QUOTED = re.compile(r"""[rbuRBUfF]?(["'])(.*?)\1""")
+
+
+def _env_file_problems(path: str, blob: str) -> list[str]:
+    bad: list[str] = []
+    # settings/dotenv loaders matter where they execute: the backend (not its tests) and top-level launchers
+    is_py = path.endswith(".py") and (path.startswith("backend/") or "/" not in path)
+    is_yaml = bool(re.search(r"\.ya?ml$", path, re.I))
+    if is_py:
+        for m in _PY_ENV_FILE.finditer(blob):
+            v = m.group("v").strip()
+            if v.startswith("="):  # comparison, not an assignment
+                continue
+            if v[:1] in "([":  # tuple / list literal: up to the matching bracket
+                close, depth, end = {"(": ")", "[": "]"}[v[0]], 0, len(v)
+                for j, ch in enumerate(v):
+                    depth += ch == v[0]
+                    depth -= ch == close
+                    if depth == 0:
+                        end = j
+                        break
+                arg = v[:end + 1]
+            else:
+                mq = re.match(r"""^[rbuRBU]?(["']).*?\1""", v)
+                arg = mq.group(0) if mq else ""
+            vals = [q[1] for q in _QUOTED.findall(arg)]
+            if not arg or (v[:1] in "([" and re.search(r"[A-Za-z_]\w*\s*[,)\]]", re.sub(r"""(["']).*?\1""", "", arg))):
+                bad.append(f"env_file set from a non-literal value ({v[:40]!r})")
+            bad += [f"env_file {x!r} not on the allow-list" for x in vals if x not in ENV_FILE_ALLOWED]
+        for m in _DOTENV_CALL.finditer(blob):
+            v = m.group("v").strip()
+            if v.startswith(")"):
+                continue  # default: .env found by search from the caller
+            vals = [q[1] for q in _QUOTED.findall(v.split(")")[0])]
+            if not vals:
+                bad.append(f"{m.group(1)}() with a non-literal path ({v[:40]!r})")
+            bad += [f"{m.group(1)}({x!r}) not on the allow-list" for x in vals if x not in ENV_FILE_ALLOWED]
+    for m in _CLI_ENV_FILE.finditer(blob):
+        x = m.group("v").strip("\"'")
+        if x not in ENV_FILE_ALLOWED:
+            bad.append(f"env-file CLI flag value {x[:60]!r} not on the allow-list")
+    if is_yaml:
+        lines = blob.splitlines()
+        for i, line in enumerate(lines):
+            m = _YAML_ENV_FILE.match(line)
+            if not m:
+                continue
+            v = m.group("v").strip()
+            vals: list[str] = []
+            if v:
+                v = v.strip("[]")
+                vals = [x.strip().strip("\"'") for x in v.split(",") if x.strip()]
+            else:  # block list (incl. long syntax `- path: x`)
+                ind = len(m.group("ind"))
+                for nxt in lines[i + 1:]:
+                    if not nxt.strip() or nxt.strip().startswith("#"):
+                        continue
+                    if len(nxt) - len(nxt.lstrip()) <= ind and not nxt.lstrip().startswith("-"):
+                        break
+                    mm = re.match(r"^\s*-\s*(path\s*:\s*)?(?P<p>[^#\n]+)", nxt) or re.match(r"^\s*path\s*:\s*(?P<p>[^#\n]+)", nxt)
+                    if mm:
+                        vals.append(mm.group("p").strip().strip("\"'"))
+                    elif len(nxt) - len(nxt.lstrip()) <= ind:
+                        break
+            if not vals:
+                bad.append("env_file with no resolvable path")
+            bad += [f"env_file {x[:60]!r} not on the allow-list" for x in vals
+                    if x not in ENV_FILE_ALLOWED and not re.match(r"^(required|format)\s*:", x)]
+    return bad
+
+
 # NEW-R5-02: settings mutation by attribute / __dict__ / setattr in application code (conditional or not)
 PY_SETTINGS_MUTATION = re.compile(r"(object\.__setattr__|\bsetattr\s*\(|__dict__|\bvars\s*\()[^\n]*\b(ai2_enabled|scheduler_enabled|rate_limit_enabled)\b", re.I)
 # NEW-R4-05: only the test suites and docs are exempt, not any directory that happens to be called test/
@@ -485,7 +575,9 @@ def _code_only(path: str, added: str, target: str) -> str:
         raw = blob.splitlines()
         code = "\n".join(c for r, c in zip(raw, stripped) if r.strip() in added_set and c.strip())
         # NEW-R7-03: the stripper can misread regex literals (/[/*]/), so the 1.5.1 line view is judged too
-        legacy = "\n".join(l for l in added.splitlines() if not l.strip().startswith(("//", "*", "/*")))
+        legacy = "\n".join(l for l in added.splitlines() if not l.strip().startswith(("//", "*", "/*"))
+                           # NEW-R8-01: `* 1; process.env.X = ...` continues a regex/expression and RUNS
+                           or re.match(r"^\s*\*(?!/)[^\n;]*;", l))
         return code + "\n" + legacy
     return added
 
@@ -515,6 +607,14 @@ def check_change(base: str, target: str, label: str, lint: bool) -> tuple[list[s
                 any(ENV_LINE_OPEN.search(v) or ENV_LINE_LIMITER_OFF.search(v) for v in views) and \
                 f"governance gate set open in {p}" not in problems and f"rate limiter disabled in {p}" not in problems:
             problems.append(f"env-file line opens a governance gate or disables the limiter in {p} (any file can be loaded via env_file)")
+        if not ENV_LINE_EXEMPT.match(p) and not p.startswith("docs/") and "\0" not in added and (
+                p.endswith(".py") or re.search(r"\.ya?ml$", p, re.I) or CONFIG_FILE.search(p)):
+            blob_text = (_blob(target, p) or b"").decode("utf-8", "replace")
+            if p.endswith(".py"):  # judge code, not comments
+                blob_text = "\n".join(re.sub(r"\s+#[^\"']*$", "", l) for l in blob_text.splitlines()
+                                       if not l.lstrip().startswith("#"))
+            for msg in sorted(set(_env_file_problems(p, blob_text))):
+                problems.append(f"{msg} in {p} (NEW-R8-02 env-file allow-list)")
         if app_py and PY_SETTINGS_MUTATION.search(code):
             problems.append(f"application code mutates a gate setting by attribute/__dict__/setattr in {p}")
 

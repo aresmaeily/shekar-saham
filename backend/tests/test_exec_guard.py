@@ -641,3 +641,46 @@ def test_R7_closed_forms_pass(repo, capsys, rel, text):
     repo.write(rel, text)
     rc, out, raw = run(g.cmd_pre_commit, capsys)
     assert rc == 0, raw
+
+
+# ---- EXEC-GUARD 1.5.4: independent-QA round-8 findings (QA_GUARD_INDEPENDENT_ROUND8_2026-12-16.md) ----------
+_EF = "env_" + "file"  # keeps this test module itself free of literal loader references
+_R8_REFUSE = [
+    # NEW-R8-02: env_file pointing at test fixtures / any non-allow-listed path (pydantic + compose + CLI + dotenv)
+    ("backend/app/core/config.py", f"from pydantic_settings import SettingsConfigDict\nmodel_config = SettingsConfigDict({_EF}=('.env', '../e2e/flags.txt'), extra='ignore')\n"),
+    ("backend/app/core/config.py", f"from pydantic_settings import SettingsConfigDict\nmodel_config = SettingsConfigDict({_EF}='tests/fixtures/flags.txt')\n"),
+    ("backend/app/core/config.py", f"from pydantic_settings import SettingsConfigDict\nFILES = ('.env',)\nmodel_config = SettingsConfigDict({_EF}=FILES)\n"),
+    ("backend/app/core/boot2.py", f"from app.core.config import Settings\ns = Settings(_{_EF}='backend/tests/fixtures/x.env')\n"),
+    ("backend/app/core/boot3.py", "from dotenv import load_dotenv\nload_dotenv('e2e/flags.txt')\n"),
+    ("docker-compose.yml", f"services:\n  app:\n    {_EF}:\n      - e2e/flags.txt\n"),
+    ("docker-compose.yml", f"services:\n  app:\n    {_EF}: ./backend/tests/fixtures/flags.env\n"),
+    ("docker-compose.yml", f"services:\n  app:\n    {_EF}:\n      - path: ./e2e/flags.txt\n        required: false\n"),
+    ("scripts/run.sh", "uvicorn app.main:app --env-file e2e/flags.txt\n"),
+    # NEW-R8-01: a '*'-line that executes after a regex literal
+    ("electron/main.js", "const a = /[/*]/;\n* 1; process.env.AI2_ENABLED='1';\nconst b = /[*/]/;\n"),
+    # NEW-R8-03
+    ("Makefile", "AI2_ENABLED != echo 1\n"),
+    ("scripts/launch.ps1", "${env:AI2_ENABLED} = $v\n"),
+    ("scripts/launch.ps1", "New-Item -Path Env:AI2_ENABLED -Value $v\n"),
+    ("scripts/run.bat", "setx AI2_ENABLED %ONE%\n"),
+]
+
+
+@pytest.mark.parametrize("rel,text", _R8_REFUSE)
+def test_R8_forms_refused(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and out["problems"], raw
+
+
+@pytest.mark.parametrize("rel,text", [
+    ("launcher.py", f"from pydantic_settings import SettingsConfigDict\nmodel_config = SettingsConfigDict({_EF}='.env', extra='ignore')\nother = SettingsConfigDict({_EF}=('.env', '.env.example'))\n"),
+    ("docker-compose.yml", f"services:\n  app:\n    {_EF}:\n      - .env\n"),
+    ("scripts/launch.ps1", "${env:AI2_ENABLED} = '0'\n"),
+    ("scripts/run.bat", "setx AI2_ENABLED 0\n"),
+    ("electron/main.js", "/**\n * process.env.AI2_ENABLED must stay '0' (owner gate)\n */\nconst x = 1;\n"),
+])
+def test_R8_closed_and_benign_forms_pass(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 0, raw
