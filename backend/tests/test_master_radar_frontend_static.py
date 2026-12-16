@@ -104,7 +104,8 @@ def test_sw_precache_includes_strategy_lab_and_bumped():
     # COUNTER-PIN BUMP (recorded, WAVE-AI 2026-11-08): v3-0-17 -> v3-0-19 — AI-MA tab (precached render/ai_ma_ui.js + index.html panel + main.js lazy activation; see test_aima_ui_tab.py)
     # COUNTER-PIN BUMP (recorded, STAGE-3 REDESIGN 2026-11-08): v3-0-19 -> v3-0-20 — tokens.css precache + design-system rewrite (grouped nav, SVG sprite, skeleton/empty states, unified themes)
     # COUNTER-PIN BUMP (recorded, EXEC-2026-12-11): v3-0-20 -> v3-0-21 — CSP inline-handler removal (D-01) + TSE-only realtime poll guard (D-02) + mobile overflow containment (D-03); zero assertions weakened
-    assert "radar-bourse-static-v3-0-21" in sw
+    # COUNTER-PIN BUMP (recorded, EXEC-2026-12-16): v3-0-21 -> v3-0-22 — P1-F01 trust label on the standalone symbol page (symbol.html/js/css); zero assertions weakened
+    assert "radar-bourse-static-v3-0-22" in sw
 
 
 def test_new_frontend_modules_pass_node_syntax_check():

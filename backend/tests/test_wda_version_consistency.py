@@ -93,7 +93,8 @@ def test_sw_cache_token_is_consistent_within_sw_js():
     # COUNTER-PIN BUMP (recorded, WAVE-AI 2026-11-08): v3-0-17 -> v3-0-19 — AI-MA tab (render/ai_ma_ui.js + index.html panel + main.js lazy activation)
     # COUNTER-PIN BUMP (recorded, STAGE-3 REDESIGN 2026-11-08): v3-0-19 -> v3-0-20 — tokens.css precache + design-system rewrite (grouped nav 6 clusters x 32 paths, SVG sprite, skeleton/empty states, unified light/dark themes)
     # COUNTER-PIN BUMP (recorded, EXEC-2026-12-11): v3-0-20 -> v3-0-21 — CSP inline-handler removal (D-01) + TSE-only realtime poll guard (D-02) + mobile overflow containment (D-03); zero assertions weakened
-    assert token == "radar-bourse-static-v3-0-21"
+    # COUNTER-PIN BUMP (recorded, EXEC-2026-12-16): v3-0-21 -> v3-0-22 — P1-F01 trust label on the standalone symbol page; zero assertions weakened
+    assert token == "radar-bourse-static-v3-0-22"
     # Header comment must tell the same story (dots variant), no drift.
     assert "Service Worker v3.0.8" in SW_JS
 

@@ -201,7 +201,8 @@ def test_sw_precache_includes_wave2_modules_and_bumped():
     # tokens.css added to precache + design-system rewrite (grouped nav, SVG sprite,
     # skeleton/empty states, unified light/dark themes); WAVE-2 module assertions unchanged.
     # COUNTER-PIN BUMP (recorded, EXEC-2026-12-11): v3-0-20 -> v3-0-21 — CSP inline-handler removal (D-01) + TSE-only realtime poll guard (D-02) + mobile overflow containment (D-03); zero assertions weakened
-    assert "radar-bourse-static-v3-0-21" in sw
+    # COUNTER-PIN BUMP (recorded, EXEC-2026-12-16): v3-0-21 -> v3-0-22 — P1-F01 trust label on the standalone symbol page (symbol.html/js/css); zero assertions weakened
+    assert "radar-bourse-static-v3-0-22" in sw
     assert "radar-bourse-static-v3-0-9" not in sw
     for name in WAVE2_MODULE_NAMES:
         assert f"/static/js/modules/render/{name}" in sw
