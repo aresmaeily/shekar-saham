@@ -73,14 +73,13 @@ jobs:
           fi
           python scripts/exec_guard.py range "$BASE" "$HEAD_SHA"
           # NEW-R6-03 (EXEC-GUARD 1.5.2): the PR's own guard copy can be weakened by the PR itself, so the
-          # guard as it exists on the BASE commit also judges the range (and the records). Bootstrap: while
+          # guard as it exists on the BASE commit also judges the commit range. Bootstrap: while
           # the base has no guard yet (main before the first guarded merge) this is a recorded warning only.
           if git cat-file -e "$BASE:scripts/exec_guard.py" 2>/dev/null; then
             GUARD_BASE_DIR="$RUNNER_TEMP/exec-guard-base"
             git worktree add --detach "$GUARD_BASE_DIR" "$BASE"
-            if [ -n "$PR_HEAD" ] && git cat-file -e "$PR_HEAD:docs/execution/EXECUTION_STATE.json" 2>/dev/null; then
-              python "$GUARD_BASE_DIR/scripts/exec_guard.py" handoff "$PR_HEAD"
-            fi
+            # NEW-R7-02: only `range` with the base copy; `handoff` checks policy_version == the RUNNING guard,
+            # so a legitimate guard upgrade would always fail it (the head copy above judges the records)
             python "$GUARD_BASE_DIR/scripts/exec_guard.py" range "$BASE" "$HEAD_SHA"
             git worktree remove --force "$GUARD_BASE_DIR"
           else

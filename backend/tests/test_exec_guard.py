@@ -609,3 +609,35 @@ def test_R6_closed_and_benign_forms_still_pass(repo, capsys, rel, text):
     repo.write(rel, text)
     rc, out, raw = run(g.cmd_pre_commit, capsys)
     assert rc == 0, raw
+
+
+# ---- EXEC-GUARD 1.5.3: independent-QA round-7 required items (QA_GUARD_INDEPENDENT_ROUND7_2026-12-16.md) ----------
+_R7_REFUSE = [
+    ("electron/main.js", "const a = /[/*]/;\nprocess.env.AI2_ENABLED='1';\nconst b = /[*/]/;\n"),          # NEW-R7-03
+    ("frontend/flags.css", "AI2_ENABLED=1\n"),                                                                # NEW-R7-05
+    ("docs/flags.md", "SCHEDULER_ENABLED=true\n"),                                                            # NEW-R7-05
+    ("Makefile", "AI2_ENABLED ?= 1\n"), ("Makefile", "AI2_ENABLED := 1\n"), ("Makefile", "SCHEDULER_ENABLED ::= yes\n"),
+    ("start.sh", 'export AI2_ENABLED="${AI2_ENABLED:+1}"\n'),
+    ("start.sh", "export AI2_ENABLED=`echo 1`\n"),
+    ("scripts/run.bat", "set AI2_ENABLED=%ON%\n"),
+    ("scripts/launch.ps1", "[Environment]::SetEnvironmentVariable('AI2_ENABLED', $v, 'User')\n"),
+    ("scripts/launch.ps1", "Set-Item -Path env:SCHEDULER_ENABLED -Value $v\n"),
+]
+
+
+@pytest.mark.parametrize("rel,text", _R7_REFUSE)
+def test_R7_required_forms_refused(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and out["problems"], raw
+
+
+@pytest.mark.parametrize("rel,text", [
+    ("Makefile", "AI2_ENABLED ?= 0\nSCHEDULER_ENABLED := 0\n"),
+    ("scripts/launch.ps1", "[Environment]::SetEnvironmentVariable('AI2_ENABLED', '0', 'User')\n"),
+    ("docs/notes.md", "Keep `AI2_ENABLED=0` until the owner records G2 acceptance.\n"),
+])
+def test_R7_closed_forms_pass(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 0, raw

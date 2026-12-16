@@ -49,7 +49,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-POLICY_VERSION = "EXEC-GUARD-1.5.2 (2026-12-16, independent-QA round-6 fixes NEW-R6-01/02/03/05/06/07, NEW-R5-02/03/04)"
+POLICY_VERSION = "EXEC-GUARD-1.5.3 (2026-12-16, independent-QA round-7 required fixes NEW-R7-02/03/05 + NEW-R7-04 subset)"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ZERO = re.compile(r"^0+$")
 
@@ -117,6 +117,14 @@ GATE_INDIRECT_OPEN = [
     re.compile(r"\b" + _GATES + r"""\b["'`]?\]?\s*(?:=|:|\s)\s*["']?\$(?!\{?\s*(?:env:)?(?:AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)\b)""", re.I),
     re.compile(r"\bRATE_LIMIT_ENABLED\b[\"'`]?\]?\s*(?:=|:|\s)\s*[\"']?\$(?!\{?\s*(?:env:)?RATE_LIMIT_ENABLED\b)", re.I),
     # os.environ[...] / process.env.X assignment from anything that is not a literal closed value
+    # NEW-R7-04: Makefile ?= := ::= +=, ${GATE:+...}, backticks, %VAR%, PowerShell SetEnvironmentVariable / Set-Item
+    re.compile(r"\b" + _GATES + r"\s*(\?=|::=|:=|\+=)(?!\s*" + _CLOSED_V + r"\s*(#.*)?$)", re.I | re.M),
+    re.compile(r"\bRATE_LIMIT_ENABLED\s*(\?=|::=|:=|\+=)(?!\s*" + _OPEN_V + r"\s*(#.*)?$)", re.I | re.M),
+    re.compile(r"\$\{\s*(AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)\s*:?\+", re.I),
+    re.compile(r"\b(AI2_ENABLED|SCHEDULER_ENABLED|RATE_LIMIT_ENABLED)\b[\"']?\s*(?:=|:)\s*[\"']?\s*(`|%[^%\s]+%|!\w+!)", re.I),
+    re.compile(r"SetEnvironmentVariable\s*\(\s*[\"']" + _GATES + r"[\"']\s*,(?!\s*" + _CLOSED_V + r"\s*[,)])", re.I),
+    re.compile(r"SetEnvironmentVariable\s*\(\s*[\"']RATE_LIMIT_ENABLED[\"']\s*,(?!\s*" + _OPEN_V + r"\s*[,)])", re.I),
+    re.compile(r"Set-Item\b[^\n]*\benv:" + _GATES + r"\b[^\n]*-Value\s+(?!" + _CLOSED_V + r"(\s|$))", re.I),
     re.compile(r"(os\.environ\s*\[\s*[\"']|process\.env(\.|\[\s*[\"'`]))" + _GATES + r"""[\"'`]?\]?\s*=(?!=)(?!\s*""" + _CLOSED_V + r"\s*(;|$|\)|,))", re.I | re.M),
 ]
 # NEW-R6-02 / NEW-R5-03: an env-file style line opening a gate is refused in ANY file outside docs/tests,
@@ -129,6 +137,9 @@ PY_SETTINGS_MUTATION = re.compile(r"(object\.__setattr__|\bsetattr\s*\(|__dict__
 NON_RUNTIME = re.compile(r"^(docs/|backend/tests/|e2e/)")
 # NEW-R6-02: only browser-executed frontend assets are exempt from the env-name rules (they cannot set server env);
 # any other file under frontend/ (env files, yaml, json, scripts) is judged like the rest of the tree
+# NEW-R7-05: env_file= / env_file: can point at ANY path (a .css under frontend/, a docs page), so the env-file
+# line rule exempts only the test suites, whose fixtures never ship
+ENV_LINE_EXEMPT = re.compile(r"^(backend/tests/|e2e/)")
 FRONTEND_BROWSER = re.compile(r"^frontend/.*\.(js|mjs|css|html|htm|svg|webmanifest|map)$", re.I)
 # NEW-R4-01 (round 4): the 1.4.0 CONST_COND / GATE_LITERAL shape rules were removed — they refused
 # legitimate code (9 existing `while True:` loops, comments, unrelated `verified` locals) while
@@ -472,7 +483,10 @@ def _code_only(path: str, added: str, target: str) -> str:
         blob = (_blob(target, path) or b"").decode("utf-8", "replace")
         stripped = _strip_js_comments(blob).splitlines()
         raw = blob.splitlines()
-        return "\n".join(c for r, c in zip(raw, stripped) if r.strip() in added_set and c.strip())
+        code = "\n".join(c for r, c in zip(raw, stripped) if r.strip() in added_set and c.strip())
+        # NEW-R7-03: the stripper can misread regex literals (/[/*]/), so the 1.5.1 line view is judged too
+        legacy = "\n".join(l for l in added.splitlines() if not l.strip().startswith(("//", "*", "/*")))
+        return code + "\n" + legacy
     return added
 
 
@@ -497,7 +511,7 @@ def check_change(base: str, target: str, label: str, lint: bool) -> tuple[list[s
                 problems.append(f"rate limiter disabled in {p}")
             if not app_py and any(rx.search(v) for rx in GATE_INDIRECT_OPEN for v in views):
                 problems.append(f"governance gate or limiter set through a default/fallback/variable that is not a literal closed value in {p}")
-        if not NON_RUNTIME.match(p) and not FRONTEND_BROWSER.match(p) and not app_py and \
+        if not ENV_LINE_EXEMPT.match(p) and not app_py and \
                 any(ENV_LINE_OPEN.search(v) or ENV_LINE_LIMITER_OFF.search(v) for v in views) and \
                 f"governance gate set open in {p}" not in problems and f"rate limiter disabled in {p}" not in problems:
             problems.append(f"env-file line opens a governance gate or disables the limiter in {p} (any file can be loaded via env_file)")
