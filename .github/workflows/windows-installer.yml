@@ -98,7 +98,7 @@ jobs:
             -r backend/requirements.txt `
             --target electron/resources/site-packages `
             --only-binary=:all: --platform win_amd64 --python-version 3.12 --abi cp312 --implementation cp
-          foreach ($pkg in @('fastapi','uvicorn','pydantic','numpy','orjson','httpx','tzdata')) {
+          foreach ($pkg in @('fastapi','uvicorn','pydantic','numpy','httpx','tzdata')) {
             if (-not (Test-Path "electron/resources/site-packages/$pkg")) { Write-Error "dependency bundle incomplete: $pkg missing"; exit 1 }
           }
           $n = (Get-ChildItem -Recurse -File electron/resources/site-packages).Count
@@ -112,10 +112,10 @@ jobs:
           # python.exe against the EXTRACTED dependency bundle and import the
           # core stack. This proves the ._pth wiring end-to-end before the
           # installer is ever produced.
-          $out = & electron/resources/python-runtime/python.exe -c "import fastapi, uvicorn, pydantic, numpy, orjson, httpx, tzdata; print('IMPORT-SMOKE-OK')"
+          $out = & electron/resources/python-runtime/python.exe -c "import fastapi, uvicorn, pydantic, numpy, httpx, tzdata; print('IMPORT-SMOKE-OK')"
           Write-Host "$out"
           if ("$out" -notmatch 'IMPORT-SMOKE-OK') { Write-Error 'bundled runtime import smoke FAILED'; exit 1 }
-          "python_runtime_import_smoke=PASS (fastapi uvicorn pydantic numpy orjson httpx tzdata)" | Out-File -Append installer_provenance.txt
+          "python_runtime_import_smoke=PASS (fastapi uvicorn pydantic numpy httpx tzdata)" | Out-File -Append installer_provenance.txt
 
       - name: Bundle backend sources + frontend assets + embed release provenance (unsigned)
         shell: pwsh

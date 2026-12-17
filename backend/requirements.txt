@@ -9,7 +9,8 @@ pydantic==2.13.4
 pydantic-settings==2.14.2
 python-multipart==0.0.32
 aiofiles==24.1.0
-orjson==3.11.9
+# orjson removed 2026-12-11 (EXEC SEC-01): PYSEC-2026-4403/4405/4406 have no fixed release;
+# the three export call sites now use app/core/json_export.py (stdlib json).
 tenacity==9.0.0
 numpy==2.2.1
 cryptography==50.0.0

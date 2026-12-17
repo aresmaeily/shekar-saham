@@ -11,13 +11,12 @@ Each test maps to a user-facing guarantee:
 from __future__ import annotations
 
 import json
-import urllib.request
 
-from conftest import page_errors
+from conftest import loopback_open, page_errors
 
 
 def test_health_ok_and_version_present(base_url):
-    with urllib.request.urlopen(base_url + "/api/health", timeout=10) as resp:
+    with loopback_open(base_url + "/api/health", timeout=10) as resp:
         assert resp.status == 200
         data = json.loads(resp.read().decode("utf-8"))
     assert data.get("ok") is True
@@ -26,7 +25,7 @@ def test_health_ok_and_version_present(base_url):
 
 def test_responses_carry_request_id(base_url):
     """W2: RequestIdMiddleware is outermost — every response has X-Request-ID."""
-    with urllib.request.urlopen(base_url + "/api/health", timeout=10) as resp:
+    with loopback_open(base_url + "/api/health", timeout=10) as resp:
         rid = resp.headers.get("X-Request-ID")
     assert rid, "missing X-Request-ID response header"
     assert rid != "-"

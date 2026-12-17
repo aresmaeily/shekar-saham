@@ -357,6 +357,7 @@ export async function initForexChart() {
   if (!container || forexChart) return;
 
   forexChart = new ExcellentChart("forexChart", currentForexSymbol);
+  forexChart.realtimeEnabled = false; // EXEC-2026-12-11 D-02: TSE-only snapshot endpoint
   forexChart.broker = currentForexBroker;
 
   // Override data source to use forex API (with broker)

@@ -123,3 +123,8 @@
   border-radius: var(--r-full); padding: .2rem .55rem; font-size: var(--fs-11); cursor: pointer; font-family: inherit;
 }
 .field-chips button:hover { color: var(--text); border-color: var(--border-strong); }
+
+/* P1-F01: trust label on the standalone symbol page */
+.trust-chip { font-size: .78rem; padding: .2rem .55rem; border-radius: 999px; border: 1px solid currentColor; }
+.trust-chip.not-live, .trust-chip.unknown { color: #f59e0b; background: rgba(245, 158, 11, .08); }
+.trust-chip.live { color: #22c55e; background: rgba(34, 197, 94, .08); }

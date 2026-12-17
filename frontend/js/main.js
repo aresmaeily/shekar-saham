@@ -528,6 +528,8 @@ async function boot() {
   bindGlobalDelegation();
   bindDataFilters(); // WAVE-AB2: سیم‌کشی کنترل‌های مرده (شکار/تابلو/پول داغ/زنده/ارزش‌گذاری/پورتفو)
   bindExcellentTab(); // WAVE-AB2: فعال‌سازی تب «عالی» هنگام باز شدن
+  // EXEC-2026-12-11 D-01: CSP-compliant replacement for the refused inline onclick.
+  document.getElementById("btnExcellentReload")?.addEventListener("click", () => location.reload());
   bindAiMaTab(); // WAVE-AI: فعال‌سازی تب هوش چندعاملی هنگام باز شدن
   bindSettings();
   bindBacktest();

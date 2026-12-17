@@ -162,7 +162,7 @@ jobs:
           if ($version -ne $committed) { Write-Error "version mismatch: health=$version committed=$committed"; exit 1 }
           "health version: $version (== committed)" | Out-File -Append windows_run_provenance.txt
 
-      - name: Browser E2E suite (W6 — 7/7 expected)
+      - name: Browser E2E suite (W6 — full e2e suite, incl. paced every-tab sweep)
         shell: pwsh
         run: |
           # GOV-49: the server does not survive step boundaries on Windows

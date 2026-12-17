@@ -62,7 +62,31 @@
     $("#lastUpdate").textContent = new Date().toLocaleString("fa-IR");
   }
 
+  // P1-F01 (EXEC-2026-12-16): a Tehran price on this page never appears without its trust label.
+  // Only an independently verified live source may read LIVE; everything else is labelled as not live.
+  function renderTrust(dt) {
+    const el = $("#symTrust");
+    if (!el) return;
+    const t = dt && typeof dt === "object" ? dt : {};
+    const state = String(t.state || t.trust_level || "unavailable").toLowerCase();
+    const verifiedLive = state === "live" && t.is_live === true && t.live_verified === true;
+    const labels = {
+      live: "اعتماد: UNVERIFIED LIVE-CLASS - تأیید نشده",
+      mock: "اعتماد: MOCK - داده آزمایشی، مبنای خرید/فروش نیست",
+      synthetic: "اعتماد: SYNTHETIC - شبیه‌سازی‌شده، مبنای خرید/فروش نیست",
+      stale: "اعتماد: STALE - داده قدیمی",
+      unavailable: "اعتماد: UNAVAILABLE - داده ناموجود",
+    };
+    let text = verifiedLive ? "اعتماد: LIVE - داده زنده تأییدشده" : (labels[state] || "اعتماد: MIXED - نیازمند احتیاط");
+    if (!verifiedLive && t.source) text += " · منبع: " + String(t.source);
+    if (!verifiedLive && typeof t.age_sec === "number") text += " · سن داده: " + Math.round(t.age_sec) + " ثانیه";
+    el.textContent = text;
+    el.className = "trust-chip " + (verifiedLive ? "live" : "not-live");
+    el.title = t.warning ? String(t.warning) : "";
+  }
+
   function renderGlobalOnly() {
+    renderTrust(null);
     const tvSym = TV_MAP[symbol.toUpperCase()];
     $("#symTitle").textContent = symbol.toUpperCase();
     $("#symSub").textContent = tvSym
@@ -77,6 +101,7 @@
     const m = state.data.metrics;
     const tc = state.data.tablocastic || {};
     const f = state.data.fundamental || {};
+    renderTrust(state.data.data_trust || { state: state.data.trust_level, source: state.data.source });
     $("#symTitle").textContent = s.l18;
     $("#symSub").textContent = `${s.l30 || ""} · ${s.cs || ""}`;
     $("#hPrice").textContent = fmtNum(s.pl);

@@ -40,7 +40,51 @@ jobs:
 
       - name: Tests
         working-directory: backend
+        env:
+          # judged subject for the live-state records test: the PR head, never the synthetic merge commit
+          EXEC_GUARD_SUBJECT: ${{ github.event.pull_request.head.sha }}
         run: python -m pytest tests/ -q
+
+      # EXEC-2026-12-14 (independent-QA R2-15 / NEW-R3-05): the lifecycle guard is client-side by
+      # design, so CI re-runs it server-side on the REAL branch head (never the synthetic PR merge
+      # commit): per-commit checks over the pushed/PR range (secrets, protected paths, owner sources,
+      # closed gates incl. the runtime probe, commit messages) and the handoff guard. Fail-closed;
+      # it never opens a gate and makes no network call.
+      - name: Execution guard (server-side re-check)
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          HEAD_SHA="${PR_HEAD:-$GITHUB_SHA}"
+          if [ -n "$PR_BASE" ]; then BASE="$PR_BASE"
+          elif [ -n "$PUSH_BEFORE" ] && ! echo "$PUSH_BEFORE" | grep -Eq '^0+$'; then BASE="$PUSH_BEFORE"
+          else BASE="$(git merge-base origin/main "$HEAD_SHA")"; fi
+          # records are judged on pull requests only (NEW-R4-03: squash / rebase / moved-main pushes to
+          # main cannot carry a follow-up records commit); deleting them in a PR is refused
+          if [ -n "$PR_HEAD" ]; then
+            if git cat-file -e "$PR_BASE:docs/execution/EXECUTION_STATE.json" 2>/dev/null \
+               && ! git cat-file -e "$PR_HEAD:docs/execution/EXECUTION_STATE.json" 2>/dev/null; then
+              echo "::error::docs/execution/EXECUTION_STATE.json deleted by this PR"; exit 1
+            fi
+            if git cat-file -e "$PR_HEAD:docs/execution/EXECUTION_STATE.json" 2>/dev/null; then
+              python scripts/exec_guard.py handoff "$PR_HEAD"
+            fi
+          fi
+          python scripts/exec_guard.py range "$BASE" "$HEAD_SHA"
+          # NEW-R6-03 (EXEC-GUARD 1.5.2): the PR's own guard copy can be weakened by the PR itself, so the
+          # guard as it exists on the BASE commit also judges the commit range. Bootstrap: while
+          # the base has no guard yet (main before the first guarded merge) this is a recorded warning only.
+          if git cat-file -e "$BASE:scripts/exec_guard.py" 2>/dev/null; then
+            GUARD_BASE_DIR="$RUNNER_TEMP/exec-guard-base"
+            git worktree add --detach "$GUARD_BASE_DIR" "$BASE"
+            # NEW-R7-02: only `range` with the base copy; `handoff` checks policy_version == the RUNNING guard,
+            # so a legitimate guard upgrade would always fail it (the head copy above judges the records)
+            python "$GUARD_BASE_DIR/scripts/exec_guard.py" range "$BASE" "$HEAD_SHA"
+            git worktree remove --force "$GUARD_BASE_DIR"
+          else
+            echo "::warning::base $BASE has no scripts/exec_guard.py - base-copy re-check skipped (bootstrap); owner review of guard files required (CODEOWNERS)"
+          fi
 
       # 2026-11-14 CI stabilization (owner-approved): on SHA cd73081 this step
       # died in pip-audit's own pip self-upgrade BEFORE any scan

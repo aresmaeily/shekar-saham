@@ -17,6 +17,43 @@ from app.core.config import get_settings
 from app.data.mock_market import generate_mock_market
 from app.models.schemas import SymbolSnapshot
 
+
+def classify_provider_error(exc: BaseException | None = None, *, status: int | None = None,
+                            malformed: bool = False) -> str:
+    """T-P1-F02 (EXEC-2026-12-17): a bounded, secret-free reason class for a provider failure.
+
+    Never includes the exception message (httpx messages can carry the request URL and its
+    query string — for brsapi that includes the API key). Closed vocabulary:
+    timeout | dns | connect | proxy | tls | http_4xx:<code> | http_5xx:<code> | http_other:<code> |
+    malformed_payload | empty_payload | error:<ExceptionClass>
+    """
+    if malformed:
+        return "malformed_payload"
+    if status is not None:
+        cls = "http_4xx" if 400 <= status < 500 else "http_5xx" if 500 <= status < 600 else "http_other"
+        return f"{cls}:{int(status)}"
+    if exc is None:
+        return "empty_payload"
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+        return classify_provider_error(status=exc.response.status_code)
+    if isinstance(exc, httpx.TimeoutException) or isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return "timeout"
+    if isinstance(exc, httpx.ProxyError):
+        return "proxy"
+    if isinstance(exc, (json.JSONDecodeError, ValueError)) and not isinstance(exc, httpx.HTTPError):
+        return "malformed_payload"
+    text = f"{type(exc).__name__} {exc!s} {exc.__cause__!r}".lower()
+    if isinstance(exc, httpx.ConnectError) or isinstance(exc, ConnectionError) or isinstance(exc, OSError):
+        if any(k in text for k in ("name or service not known", "nodename nor servname", "getaddrinfo",
+                                    "temporary failure in name resolution", "no address associated", "gaierror")):
+            return "dns"
+        if any(k in text for k in ("ssl", "certificate", "tls")):
+            return "tls"
+        return "connect"
+    if isinstance(exc, httpx.HTTPError):
+        return f"error:{type(exc).__name__}"[:48]
+    return f"error:{type(exc).__name__}"[:48]
+
 logger = logging.getLogger("shekar.providers")
 
 UA = (
@@ -268,10 +305,12 @@ class MarketDataProvider:
         self._total_fetches += 1
 
         if mode == "mock":
+            self.last_error = ""
             return self._from_mock()
         if mode == "brsapi":
             if self._cb_brsapi.should_skip():
                 logger.info("brsapi circuit breaker open, using mock fallback")
+                self.last_error = "brsapi: circuit_open"
                 self._uptime_metrics["mock_fallback"] += 1
                 return self._from_mock(fallback=True)
             data = await self._from_brsapi()
@@ -286,6 +325,7 @@ class MarketDataProvider:
         if mode == "tsetmc":
             if self._cb_tsetmc.should_skip():
                 logger.info("tsetmc circuit breaker open, using mock fallback")
+                self.last_error = "tsetmc: circuit_open"
                 self._uptime_metrics["mock_fallback"] += 1
                 return self._from_mock(fallback=True)
             data = await self._from_tsetmc()
@@ -298,8 +338,10 @@ class MarketDataProvider:
             self._failed_fetches += 1
             return self._from_mock(fallback=True)
 
-        # auto mode
+        # auto mode — T-P1-F02: keep every source's bounded reason, not only the last one
+        reasons: list[str] = []
         if not self._cb_tsetmc.should_skip():
+            self.last_error = ""
             data = await self._from_tsetmc()
             if data:
                 self._cb_tsetmc.record_success()
@@ -307,10 +349,13 @@ class MarketDataProvider:
                 return data
             self._cb_tsetmc.record_failure()
             self._uptime_metrics["tsetmc_fail"] += 1
+            reasons.append(self.last_error or "tsetmc: empty_payload")
         else:
             logger.debug("Skipping tsetmc due to circuit breaker")
+            reasons.append("tsetmc: circuit_open")
 
         if not self._cb_brsapi.should_skip():
+            self.last_error = ""
             data = await self._from_brsapi()
             if data:
                 self._cb_brsapi.record_success()
@@ -318,9 +363,12 @@ class MarketDataProvider:
                 return data
             self._cb_brsapi.record_failure()
             self._uptime_metrics["brsapi_fail"] += 1
+            reasons.append(self.last_error or "brsapi: empty_payload")
         else:
             logger.debug("Skipping brsapi due to circuit breaker")
+            reasons.append("brsapi: circuit_open")
 
+        self.last_error = "; ".join(reasons)[:200]
         self._failed_fetches += 1
         self._uptime_metrics["mock_fallback"] += 1
         return self._from_mock(fallback=True)
@@ -364,7 +412,7 @@ class MarketDataProvider:
                     break
             except Exception as exc:
                 if attempt == 1:
-                    self.last_error = f"brsapi: {exc} (after 2 attempts)"
+                    self.last_error = f"brsapi: {classify_provider_error(exc)} (after 2 attempts)"
                     logger.warning(self.last_error)
                     return []
                 logger.debug(f"brsapi attempt {attempt+1} failed: {exc}, retrying...")
@@ -402,7 +450,7 @@ class MarketDataProvider:
             self._cache = rows
             self._persist_cache(rows)
         else:
-            self.last_error = "brsapi: empty payload"
+            self.last_error = "brsapi: empty_payload"
         return rows
 
     async def _from_tsetmc(self) -> list[SymbolSnapshot]:
@@ -433,6 +481,7 @@ class MarketDataProvider:
                 try:
                     resp = await client.get(url, params=params)
                     if resp.status_code != 200:
+                        self.last_error = f"tsetmc: {classify_provider_error(status=resp.status_code)}"
                         continue
                     ctype = resp.headers.get("content-type", "")
                     text = resp.text
@@ -452,10 +501,13 @@ class MarketDataProvider:
                         self._cache = rows
                         self._persist_cache(rows)
                         return rows
+                    self.last_error = "tsetmc: malformed_payload"  # 200 but no parsable market rows
                 except Exception as exc:
-                    self.last_error = f"tsetmc: {exc}"
+                    self.last_error = f"tsetmc: {classify_provider_error(exc)}"
                     logger.debug(self.last_error)
                     continue
+        if not self.last_error:
+            self.last_error = "tsetmc: empty_payload"
         return []
 
     def _parse_tsetmc_json(self, payload: Any) -> list[SymbolSnapshot]:

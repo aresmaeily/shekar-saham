@@ -21,7 +21,12 @@ const symCol = (withName = true) => ({
 const addBtn = (r) =>
   `<button class="btn tiny" data-add="${esc(r.symbol)}" title="افزودن به پورتفو">＋</button>`;
 const openBtn = (r) =>
-  `<a class="btn tiny" href="/symbol?s=${encodeURIComponent(r.symbol)}" onclick="event.stopPropagation()">↗</a>`;
+  `<a class="btn tiny" href="/symbol?s=${encodeURIComponent(r.symbol)}" data-open-symbol="1">↗</a>`;
+// EXEC-2026-12-11 D-01: the old inline click attribute (event.stopPropagation) was
+// refused by the CSP (script-src 'self') and therefore never ran. No replacement
+// listener is needed: the row click handlers already ignore clicks on links and
+// buttons (Agent 6 review: a document-level capture stopPropagation would also
+// swallow unrelated document listeners, e.g. closing the nav dropdown).
 
 /* ----------------------------- تب: شکار ورود -----------------------------
  * WAVE-AB2 (2026-11-08): فیلترهای «فقط منفی / بنیادی خوب / حداقل امتیاز» که
