@@ -2,9 +2,9 @@
   "repository": "aresmaeily/shekar-saham",
   "branch": "exec/six-agent-2026-12-11",
   "base_sha": "7a41563968dc5ac5d57f5f3d7ac3a674e735ee58",
-  "head_sha": "60740d65d075a9bf76b12c26bffe2cda256505c7",
-  "policy_version": "EXEC-GUARD-1.5.3 (2026-12-16, independent-QA round-7 required fixes NEW-R7-02/03/05 + NEW-R7-04 subset)",
-  "stage": "EXEC-2026-12-16",
+  "head_sha": "81736ceb129b4b190a511a2562f9846daff1dce2",
+  "policy_version": "EXEC-GUARD-1.5.7 (2026-12-17, round-11 NEW-R11-03 CLI quote/empty-value regression; independent-QA round-10: restore 1.5.4 line/CLI rules beside the AST check NEW-R10-02, uvicorn env-file variable NEW-R10-03, config.py shapes NEW-R10-01, dotenv alias/stream + JS concat NEW-R10-04, compose flow/-f NEW-R10-05, symlinks NEW-R10-06)",
+  "stage": "EXEC-2026-12-17",
   "declared_complete": false,
   "gates": {
     "AI2_ENABLED": "0",
@@ -16,7 +16,7 @@
     "notifications": "disabled",
     "llm_provider": "disabled"
   },
-  "resume_point": "Read HANDOFF.md; verify PR #3 head against GitHub; record exact-SHA CI (test-backend, build-docker, windows-validation) and a build-installer workflow_dispatch artifact for the new records head; owner decisions in OWNER_DECISIONS.md; next engineering: EXEC-GUARD 1.5.4 (NEW-R8-02 first), then P1 remaining items (T-P1-F02), then P2 per ROADMAP_REQUIREMENTS_T0C06.md",
+  "resume_point": "Read HANDOFF.md; verify PR #3 head on GitHub; record exact-SHA CI (test-backend, build-docker, windows-validation) and a build-installer workflow_dispatch artifact for the records head that follows 81736ce; owner decisions in OWNER_DECISIONS.md (OD-3 ruleset closes NEW-R7-01); guard env-file class is KNOWN-OPEN (R11 residuals); next engineering: P2 re-derived against current HEAD, then P3 -> G2 (independent) -> P4/P5/P6 -> AI-1 -> AI-2 (gated) -> AI-MA -> AI-3 ... AI-7",
   "tasks": [
     {
       "id": "T-0C-01",
@@ -493,10 +493,14 @@
       "id": "T-GUARD-19",
       "phase": "P0-C",
       "owner_agent": "LEAD",
-      "requirement": "EXEC-GUARD-1.5.4: NEW-R8-02 env_file allow-list; NEW-R8-01 JS '*' line; NEW-R8-03 Makefile != / PowerShell ${env:} New-Item / setx",
-      "status": "NOT_STARTED",
-      "evidence": "",
-      "next_action": "Implement with unit tests; independent re-check"
+      "requirement": "EXEC-GUARD 1.5.4-1.5.7: NEW-R8-01/02/03 (env_file allow-list .env/.env.example, JS '*' line, Makefile/PowerShell/batch), then IND-QA round-9/10/11 findings",
+      "status": "TESTED",
+      "evidence": "IND-QA r9 (1.5.4) ACCEPT-WITH-NOTES; r10 (1.5.5) REJECT (NEW-R10-01..07, 2 regressions); r11 (1.5.6) REJECT (regression NEW-R11-03); r11b (1.5.7) ACCEPT-WITH-NOTES. Reports QA_GUARD_INDEPENDENT_ROUND9/10/11/11B_2026-12-17.md. Known-open residuals: NEW-R11B-01 (Medium-High, shell flag spellings in start.sh), NEW-R11B-02 (Medium, .py string ending in the flag), NEW-R11B-03 (Low FP: README table row), NEW-R11-01/02/04/05/06/07/08 (env-file class cannot be closed by a static guard), NEW-R7-01 (owner ruleset), NEW-R7-04 rest, NEW-R7-06..09, NEW-R5-05/06, client --no-verify. Guard NOT claimed fully secure.",
+      "next_action": "CI at the new head; owner ruleset OD-3 (+ CODEOWNERS for start.sh, electron/, Dockerfile, compose, backend/app/core/ recommended by IND-QA r11) is the real control",
+      "code_commit": "f09e5053b6104c34ea589eeb00d0155fc77f6cc5 (1.5.4) + 1817b178004f3cfb78fd2c40f2a8dce15140546c (1.5.5) + e6aca42a15816aab50322f593aa82929a416a65b / cc0bcc3e70b0af2983e04d9505199f6ff49f4f61 (1.5.6) + 81736ceb129b4b190a511a2562f9846daff1dce2 (1.5.7)",
+      "test_command": "cd backend && pytest tests/test_exec_guard.py -q; python scripts/exec_guard.py range 7a41563968dc5ac5d57f5f3d7ac3a674e735ee58 81736ce",
+      "test_result": "238 passed + 1 expected records-lag failure; range PASS 23 commits; whole-tree false-positive scan 8 pre-existing, 0 new",
+      "validation": "IND-QA round 11b: ACCEPT-WITH-NOTES (not self-certified)"
     },
     {
       "id": "T-REL-01",
@@ -538,9 +542,13 @@
       "phase": "P1",
       "owner_agent": "LEAD",
       "requirement": "Provider failure detail: data_trust.error_code is 'tsetmc: ' with an empty reason when the source is unreachable",
-      "status": "NOT_STARTED",
-      "evidence": "",
-      "next_action": "Carry a bounded, secret-free reason class (timeout/dns/http status) into error_code; test"
+      "status": "TESTED",
+      "evidence": "classify_provider_error(): closed vocabulary (timeout, dns, connect, proxy, tls, http_4xx/5xx:<code>, malformed_payload, empty_payload, circuit_open, error:<Class>); exception text never reaches error_code (fixes a path where a brsapi key= URL could reach it). Real browser at 1817b17 (app code == 0c7f203): unreachable tsetmc -> mock_fallback, trust synthetic, is_live false, error_code 'tsetmc: timeout' (sandbox, proxy unset; with proxy: 'tsetmc: proxy'); auto default 'tsetmc: timeout; brsapi: no API key configured'. SYNTHETIC/MOCK only; no live source used.",
+      "next_action": "Re-check the 'connect' class on a host without the sandbox network policy; independent P1 review with P2",
+      "code_commit": "0c7f203d01c9ad7a270454d7f07b16309a37ed49",
+      "test_command": "pytest backend/tests/test_p1_provider_error_classification.py; full battery; e2e with DATA_SOURCE=mock / tsetmc unreachable / auto default / recovery",
+      "test_result": "21 new unit tests; battery at 81736ce 3501 passed / 1 skipped / 1 expected records-lag failure; e2e 20/20 in each of 4 modes; sweep 32 tabs / 96 checks clean",
+      "validation": "e2e + unit tests (lead); independent P1 review not yet run"
     },
     {
       "id": "T-OG-GOLDEN",

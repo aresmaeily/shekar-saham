@@ -1,4 +1,4 @@
-# OWNER DECISION RECORD (EXEC-2026-12-16)
+# OWNER DECISION RECORD (EXEC-2026-12-17)
 
 Every gate below stays CLOSED until the owner's decision is recorded here (date, decision, reference).
 Engineering never records a decision on the owner's behalf. Status vocabulary: OWNER-GATED = no decision yet.
@@ -6,7 +6,7 @@ Engineering never records a decision on the owner's behalf. Status vocabulary: O
 | # | Decision | Status | What engineering has prepared | Gate kept closed until recorded |
 |---|---|---|---|---|
 | OD-1 | Canonical repository: `aresmaeily/shekar-saham`; role of `Hhh1370/radar-bourse` (unrelated history) | OWNER-GATED | EXECUTION_STATE.repository_identity | no writes outside shekar-saham |
-| OD-2 | Merge of PR #3 into main | OWNER-GATED | Draft PR #3; exact-SHA CI; IND-QA rounds 5–8 | PR #3 stays DRAFT; no merge |
+| OD-2 | Merge of PR #3 into main | OWNER-GATED | Draft PR #3; exact-SHA CI; IND-QA rounds 5–11b | PR #3 stays DRAFT; no merge |
 | OD-3 | Main-branch ruleset: require PR, `test-backend`, `build-docker`, `windows-validation`, `build-installer`, code-owner review (CODEOWNERS present since 1.5.2); block force-push and deletion | OWNER-GATED — **not active** (GitHub API 2026-12-16: `protected=false`, branch rules `[]`) | CI jobs and CODEOWNERS exist; without the ruleset the CI guard step is **advisory only** (IND-QA NEW-R6-04, NEW-R7-01) | merge policy enforced only by process |
 | OD-4 | Owner-device installer acceptance (fresh install, upgrade, rollback, uninstall, health, SmartScreen) | OWNER-GATED | INSTALLER_AUDIT_9210f62.md; OWNER_DEVICE_INSTALLER_TEST.md (Persian, 14-item checklist) | no Windows installation acceptance claimed |
 | OD-5 | Code signing (keep unsigned / OV / EV / Azure Trusted Signing) and signing material | OWNER-GATED | options in OWNER_DEVICE_INSTALLER_TEST.md §signing | installer stays UNSIGNED |

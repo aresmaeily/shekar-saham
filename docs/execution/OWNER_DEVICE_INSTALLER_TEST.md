@@ -22,7 +22,8 @@
 ## ۱) دانلود
 
 1. با حساب GitHub خود وارد شوید و این صفحه را باز کنید:
-   https://github.com/aresmaeily/shekar-saham/actions/runs/49856711307/artifacts/17026119806
+   artifact 17042872482 (installer run 49892365911, head 279e53d; sha256 0d6a2036…862ab; UNSIGNED; expires 2027-01-15 20:07 UTC) — or the newest artifact recorded in HANDOFF.md for the PR head.
+   (history: https://github.com/aresmaeily/shekar-saham/actions/runs/49856711307/artifacts/17026119806 @9210f62)
    (دانلود بدون ورود به GitHub کار نمی‌کند. این لینک تا **۲۵ دی ۱۴۰۵ (۱۵ ژانویهٔ ۲۰۲۷)، ساعت ۲۰:۴۷ به وقت تهران** معتبر است.)
 2. فایل `windows-installer-unsigned-9210f62f8ba66e5429d9786e7a03d869aa7880e0.zip` (حدود ۱۱۴ مگابایت) را در پوشهٔ `Downloads` ذخیره کنید.
 
