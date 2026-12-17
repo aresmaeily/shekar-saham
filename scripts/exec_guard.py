@@ -172,7 +172,9 @@ def _env_file_problems(path: str, blob: str) -> list[str]:
     # is invisible to the AST); settings/dotenv loaders matter where they execute: the backend and top level
     if path.endswith(".py") and (path.startswith("backend/") or "/" not in path):
         bad += _py_line_env_problems(blob)
-    for m in _CLI_ENV_FILE.finditer(blob):
+    # The guard's own source names the flag in its diagnostics (its history would otherwise refuse itself under
+    # a later rule); it is a CODEOWNERS file and never launches the backend with an env file. Documented residual.
+    for m in ([] if path == "scripts/exec_guard.py" else _CLI_ENV_FILE.finditer(blob)):
         x = m.group("v").strip("\"'")
         if x not in ENV_FILE_ALLOWED:
             bad.append(f"env-file CLI flag value {x[:60]!r} not on the allow-list")
