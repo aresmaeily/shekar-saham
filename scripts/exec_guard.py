@@ -49,7 +49,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-POLICY_VERSION = "EXEC-GUARD-1.5.5 (2026-12-17, independent-QA round-9: AST env-source check NEW-R9-01/02/04, compose NEW-R9-03, JS NEW-R9-05, Windows NEW-R9-06)"
+POLICY_VERSION = "EXEC-GUARD-1.5.6 (2026-12-17, independent-QA round-10: restore 1.5.4 line/CLI rules beside the AST check NEW-R10-02, uvicorn env-file variable NEW-R10-03, config.py shapes NEW-R10-01, dotenv alias/stream + JS concat NEW-R10-04, compose flow/-f NEW-R10-05, symlinks NEW-R10-06)"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ZERO = re.compile(r"^0+$")
 
@@ -149,9 +149,13 @@ ENV_LINE_LIMITER_OFF = re.compile(r"^\s*(export\s+|set\s+)?RATE_LIMIT_ENABLED\s*
 # dotenv_values() may only name these paths; anything else (a fixture under e2e/ or backend/tests/, a variable)
 # is refused, because the env-line rule cannot see every file that might be loaded.
 ENV_FILE_ALLOWED = {".env", "./.env", ".env.example", "./.env.example"}
+_FLAG = "--env" + "-file"  # spelled in two pieces so this module does not trip its own CLI rule
+# NEW-R10-03 (1.5.6): uvicorn reads its env file from this variable; no runtime file outside the test suites
+# and docs may name it at all
+_UV_ENVFILE_VAR = re.compile(r"UVICORN_ENV" r"_FILE", re.I)
 _PY_ENV_FILE = re.compile(r"\b_?env_file\s*=\s*(?P<v>[^\n]*)")
 _DOTENV_CALL = re.compile(r"\b(load_dotenv|dotenv_values)\s*\((?P<v>[^\n]*)")
-_CLI_ENV_FILE = re.compile(r"--env-file(?:\s*=\s*|\s+)(?P<v>[^\s;&|]+)")
+_CLI_ENV_FILE = re.compile(r"--env-file(?:\s*=\s*|\s+)(?P<v>[\"']?[^\s;&|\"'`)\],]+)")
 _YAML_ENV_FILE = re.compile(r"^(?P<ind>\s*)-?\s*[\"']?env_file[\"']?\s*:\s*(?P<v>[^#\n]*)", re.M)
 _YAML_ENV_FILE_INLINE = re.compile(r"[{,]\s*[\"']?env_file[\"']?\s*:\s*(?P<v>\[[^\]]*\]|[^,}\n]*)")
 _COMPOSE_NAME = re.compile(r"(^|/)(docker-)?compose[^/]*\.ya?ml$|(^|/)docker-compose[^/]*\.ya?ml$", re.I)
@@ -163,8 +167,12 @@ def _env_file_problems(path: str, blob: str) -> list[str]:
     bad: list[str] = []
     is_yaml = bool(re.search(r"\.ya?ml$", path, re.I))
     if path.endswith(".py"):
-        bad += _py_env_source_problems(blob)
-    for m in ([] if path.endswith(".py") else _CLI_ENV_FILE.finditer(blob)):
+        bad += _py_env_source_problems(blob, strict=(path == CONFIG))
+    # NEW-R10-02 (1.5.6): the 1.5.4 line rule runs BESIDE the AST check (an env_file= inside exec()/a string
+    # is invisible to the AST); settings/dotenv loaders matter where they execute: the backend and top level
+    if path.endswith(".py") and (path.startswith("backend/") or "/" not in path):
+        bad += _py_line_env_problems(blob)
+    for m in _CLI_ENV_FILE.finditer(blob):
         x = m.group("v").strip("\"'")
         if x not in ENV_FILE_ALLOWED:
             bad.append(f"env-file CLI flag value {x[:60]!r} not on the allow-list")
@@ -174,7 +182,8 @@ def _env_file_problems(path: str, blob: str) -> list[str]:
             vals = [x.strip().strip("\"'") for x in m.group("v").strip("[] ").split(",") if x.strip()]
             bad += [f"env_file {x[:60]!r} not on the allow-list" for x in vals if x not in ENV_FILE_ALLOWED] or \
                 ([] if vals else ["env_file with no resolvable path"])
-        if _COMPOSE_NAME.search(path) and _COMPOSE_PULL.search(blob):
+        if _COMPOSE_NAME.search(path) and (_COMPOSE_PULL.search(blob) or
+                                           re.search(r"[{,]\s*[\"']?(include|extends)[\"']?\s*:", blob)):
             bad.append("compose include:/extends: pulls in another YAML file (not judged by the env-file allow-list)")
         lines = blob.splitlines()
         for i, line in enumerate(lines):
@@ -205,6 +214,40 @@ def _env_file_problems(path: str, blob: str) -> list[str]:
     return bad
 
 
+def _py_line_env_problems(blob: str) -> list[str]:
+    """The EXEC-GUARD-1.5.4 line rule, kept beside the 1.5.5 AST check (NEW-R10-02)."""
+    bad: list[str] = []
+    for m in _PY_ENV_FILE.finditer(blob):
+        v = m.group("v").strip()
+        if v.startswith("="):  # comparison, not an assignment
+            continue
+        if v[:1] in "([":
+            close, depth, end = {"(": ")", "[": "]"}[v[0]], 0, len(v)
+            for j, ch in enumerate(v):
+                depth += ch == v[0]
+                depth -= ch == close
+                if depth == 0:
+                    end = j
+                    break
+            arg = v[:end + 1]
+        else:
+            mq = re.match(r"""^[rbuRBU]?(["']).*?\1""", v)
+            arg = mq.group(0) if mq else ""
+        vals = [q[1] for q in _QUOTED.findall(arg)]
+        if not arg or (v[:1] in "([" and re.search(r"[A-Za-z_]\w*\s*[,)\]]", re.sub(r"""(["']).*?\1""", "", arg))):
+            bad.append(f"env_file set from a non-literal value ({v[:40]!r})")
+        bad += [f"env_file {x!r} not on the allow-list" for x in vals if x not in ENV_FILE_ALLOWED]
+    for m in _DOTENV_CALL.finditer(blob):
+        v = m.group("v").strip()
+        if v.startswith(")"):
+            continue
+        vals = [q[1] for q in _QUOTED.findall(v.split(")")[0])]
+        if not vals:
+            bad.append(f"{m.group(1)}() with a non-literal path ({v[:40]!r})")
+        bad += [f"{m.group(1)}({x!r}) not on the allow-list" for x in vals if x not in ENV_FILE_ALLOWED]
+    return bad
+
+
 # NEW-R9-01/02/04 (1.5.5): Python env sources are judged on the AST, not on lines. Any keyword argument, dict
 # key, assignment target or annotated class attribute named like an env-file / secrets source must be a literal
 # on the allow-list (secrets dirs: only None); load_dotenv()/dotenv_values() take no path or an allow-listed
@@ -213,7 +256,11 @@ def _env_file_problems(path: str, blob: str) -> list[str]:
 _ENV_FILE_NAMES = {"env_file", "_env_file", "env_files", "dotenv_path", "envfile"}
 _SECRETS_NAMES = {"secrets_dir", "_secrets_dir"}
 _DOTENV_FUNCS = {"load_dotenv", "dotenv_values", "find_dotenv"}
-_SETTINGS_CALLS = {"SettingsConfigDict", "ConfigDict", "Settings", "BaseSettings", "run"}
+_SETTINGS_CALLS = {"SettingsConfigDict", "ConfigDict", "Settings", "BaseSettings"}
+# NEW-R10-01 (1.5.6): in the gate config module, model_config may only be built by a literal call/dict; any
+# mutation method, dict() built from pairs, computed key or dynamic code execution is refused outright
+_MUTATORS = {"update", "__setitem__", "setdefault", "__ior__", "__or__", "fromkeys"}
+_DYNAMIC = {"exec", "eval", "compile", "__import__", "import_module", "setattr", "globals", "locals", "vars"}
 
 
 def _lit_ok(node: ast.AST | None, secrets: bool) -> bool:
@@ -246,7 +293,7 @@ def _name_of(node: ast.AST) -> str:
     return ""
 
 
-def _py_env_source_problems(src: str) -> list[str]:
+def _py_env_source_problems(src: str, strict: bool = False) -> list[str]:
     try:
         tree = ast.parse(src)
     except (SyntaxError, ValueError):
@@ -261,13 +308,38 @@ def _py_env_source_problems(src: str) -> list[str]:
             bad.append(f"{where} {name} must be None (pydantic secrets dir is a second file source; line {getattr(value, 'lineno', '?')})")
 
     for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            # NEW-R10-04: a dotenv loader imported under another name escapes the call-name rule
+            mod = getattr(node, "module", None) or ""
+            for a in node.names:
+                if (mod.split(".")[0] == "dotenv" or a.name.split(".")[0] == "dotenv") and a.asname and a.asname != a.name:
+                    bad.append(f"dotenv imported under an alias {a.asname!r} (line {node.lineno})")
+                if mod.split(".")[0] == "dotenv" and a.name == "*":
+                    bad.append(f"star import from dotenv (line {node.lineno})")
+        if strict and isinstance(node, ast.Dict):
+            for k in node.keys:
+                if k is not None and not (isinstance(k, ast.Constant) and isinstance(k.value, str)):
+                    bad.append(f"computed dict key in {CONFIG} (line {node.lineno})")
         if isinstance(node, ast.Call):
             fname = _name_of(node.func)
+            if fname in _DOTENV_FUNCS and any(kw.arg in ("stream", "dotenv_path") or kw.arg is None for kw in node.keywords):
+                kws = [kw for kw in node.keywords if kw.arg in ("stream", "dotenv_path") or kw.arg is None]
+                if any(kw.arg != "dotenv_path" or not _lit_ok(kw.value, False) for kw in kws):
+                    bad.append(f"{fname}() with stream=/**kwargs/non-literal dotenv_path (line {node.lineno})")
+            if strict:
+                if fname in _DYNAMIC:
+                    bad.append(f"dynamic code/attribute call {fname}() in {CONFIG} (line {node.lineno})")
+                if fname in _MUTATORS and isinstance(node.func, ast.Attribute):
+                    bad.append(f"mutation method .{fname}() in {CONFIG} (line {node.lineno})")
+                if fname == "dict" and node.args:
+                    bad.append(f"dict() built from positional pairs in {CONFIG} (line {node.lineno})")
+            is_uvicorn_run = isinstance(node.func, ast.Attribute) and node.func.attr == "run" and \
+                isinstance(node.func.value, ast.Name) and node.func.value.id == "uvicorn"
             for kw in node.keywords:
                 if kw.arg is None:  # **unpacking
                     if isinstance(kw.value, ast.Dict):
                         continue  # judged as a dict literal below
-                    if fname in _SETTINGS_CALLS:
+                    if fname in _SETTINGS_CALLS or is_uvicorn_run:
                         bad.append(f"**unpacking into {fname}() hides settings keys (line {node.lineno})")
                 else:
                     judge(kw.arg, kw.value, "keyword")
@@ -296,25 +368,32 @@ def _py_env_source_problems(src: str) -> list[str]:
             elts = node.elts
             for i, e in enumerate(elts):
                 if isinstance(e, ast.Constant) and isinstance(e.value, str):
-                    if e.value == "--env-file":
+                    if e.value == _FLAG:
                         nxt = elts[i + 1] if i + 1 < len(elts) else None
                         if not (isinstance(nxt, ast.Constant) and nxt.value in ENV_FILE_ALLOWED):
-                            bad.append(f"argv --env-file without an allow-listed literal path (line {e.lineno})")
-                    elif e.value.startswith("--env-file=") and e.value.split("=", 1)[1] not in ENV_FILE_ALLOWED:
-                        bad.append(f"argv --env-file= with a path off the allow-list (line {e.lineno})")
+                            bad.append(f"argv env-file flag without an allow-listed literal path (line {e.lineno})")
+                    elif e.value.startswith(_FLAG + "=") and e.value.split("=", 1)[1] not in ENV_FILE_ALLOWED:
+                        bad.append(f"argv env-file flag with a path off the allow-list (line {e.lineno})")
     return bad
 
 
 # NEW-R9-04: argv arrays in JS/TS launchers (Electron spawns the shipped backend)
-_JS_ARGV_ENV_FILE = re.compile(r"""["'`]--env-file(?:=(?P<eq>[^"'`]*))?["'`]\s*(?:,\s*["'`](?P<nx>[^"'`]*)["'`])?""")
+_JS_ARGV_ENV_FILE = re.compile(r"""["'`]--env""" r"""-file(?:=(?P<eq>[^"'`]*))?["'`]\s*(?:,\s*["'`](?P<nx>[^"'`]*)["'`])?""")
 
 
 def _js_env_file_problems(blob: str) -> list[str]:
     bad = []
-    for m in _JS_ARGV_ENV_FILE.finditer(blob):
+    # NEW-R10-04 (1.5.6): join adjacent string literals ('--env' + '-file') and inline ${'literal'} pieces
+    norm = blob
+    for _ in range(4):
+        norm = re.sub(r"""(["'`])\s*\+\s*(["'`])""", "", norm)
+        norm = re.sub(r"""\$\{\s*(["'])([^"'`]*)\1\s*\}""", r"\2", norm)
+    if re.search(r"""--env["'`]?\s*\+|\$\{[^}]*\}\s*-file|--env\$\{""", norm):
+        bad.append("argv env-file flag assembled from non-literal pieces")
+    for m in _JS_ARGV_ENV_FILE.finditer(norm):
         val = m.group("eq") if m.group("eq") is not None else m.group("nx")
         if val is None or val not in ENV_FILE_ALLOWED:
-            bad.append(f"argv --env-file with {('path ' + repr(val[:60])) if val else 'no literal path'} off the allow-list")
+            bad.append(f"argv env-file flag with {('path ' + repr(val[:60])) if val else 'no literal path'} off the allow-list")
     return bad
 
 
@@ -379,6 +458,11 @@ def _changes(base: str, target: str) -> list[tuple[str, str, str | None]]:
             out.append((st[0], parts[i + 1], None))
             i += 2
     return out
+
+
+def _is_symlink(rev: str, path: str) -> bool:
+    out = _git("ls-files", "-s", "--", path) if rev == "index" else _git("ls-tree", rev, "--", path)
+    return out.startswith("120000")
 
 
 def _blob(rev: str, path: str) -> bytes | None:
@@ -716,6 +800,18 @@ def check_change(base: str, target: str, label: str, lint: bool) -> tuple[list[s
                 found += _js_env_file_problems(blob_text)
             for msg in sorted(set(found)):
                 problems.append(f"{msg} in {p} (NEW-R8-02 env-file allow-list)")
+        if not ENV_LINE_EXEMPT.match(p) and not p.startswith("docs/") and \
+                any(_UV_ENVFILE_VAR.search(v) for v in views + [added.replace("\0", "")]):
+            problems.append(f"uvicorn env-file variable named in {p} (NEW-R10-03: it loads an arbitrary env file)")
+        if not ENV_LINE_EXEMPT.match(p) and not p.startswith("docs/") and not (
+                p.endswith(".py") or re.search(r"\.ya?ml$", p, re.I) or CONFIG_FILE.search(p)):
+            for m in _CLI_ENV_FILE.finditer(added.replace("\0", "")):  # NEW-R10-05: any other launcher text
+                if m.group("v").strip("\"'") not in ENV_FILE_ALLOWED:
+                    problems.append(f"env-file CLI flag value off the allow-list in {p} (NEW-R8-02 env-file allow-list)")
+        if not ENV_LINE_EXEMPT.match(p) and re.search(r"docker[- ]compose[^\n]*\s-f\s*\S*(e2e|backend/tests)/", added):
+            problems.append(f"docker compose -f loads a compose file from a test suite in {p} (NEW-R10-05)")
+        if _is_symlink(target, p):
+            problems.append(f"symlink added or changed at {p} (NEW-R10-06: a link can point an allow-listed name at any file)")
         if app_py and PY_SETTINGS_MUTATION.search(code):
             problems.append(f"application code mutates a gate setting by attribute/__dict__/setattr in {p}")
 

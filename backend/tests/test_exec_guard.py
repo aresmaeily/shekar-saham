@@ -739,3 +739,61 @@ def test_R9_benign_forms_pass(repo, capsys, rel, text):
     repo.write(rel, text)
     rc, out, raw = run(g.cmd_pre_commit, capsys)
     assert rc == 0, raw
+
+
+# ---- EXEC-GUARD 1.5.6: independent-QA round-10 findings (QA_GUARD_INDEPENDENT_ROUND10_2026-12-17.md) ---------
+_FL = "--env" + "-file"
+_UV = "UVICORN_ENV" + "_FILE"
+_R10_REFUSE = [
+    # NEW-R10-01: config.py shapes the AST check missed
+    ("backend/app/core/config.py", CFG + f"\nSettings.model_config.update([('{_EF}', 'e2e/flags.txt')])\n"),
+    ("backend/app/core/config.py", CFG + "\n_K = 'env_' + 'file'\nX = {**{_K: 'e2e/flags.txt'}}\n"),
+    ("backend/app/core/config.py", CFG + f"\nX = dict([('{_EF}', 'e2e/flags.txt')])\n"),
+    ("backend/app/core/config.py", CFG + f"\nSettings.model_config.__setitem__('{_EF}', 'e2e/flags.txt')\n"),
+    # NEW-R10-02: regressions vs 1.5.4 (string-hidden env_file in backend python; CLI flag in a .py shell string)
+    ("backend/app/core/config.py", CFG + f"\nexec(\"model_config = SettingsConfigDict({_EF}='../e2e/flags.txt')\")\n"),
+    ("backend/run_dev.py", f"import os\nos.system('uvicorn app.main:app {_FL} ../e2e/flags.txt')\n"),
+    ("scripts/start.py", f"import os\nos.system('uvicorn app.main:app {_FL} ../e2e/flags.txt')\n"),
+    # NEW-R10-03: uvicorn env-file variable anywhere at runtime
+    ("electron/main.js", f"spawn(py, args, {{env: {{...process.env, {_UV}: '../e2e/flags.txt'}}}});\n"),
+    ("start.sh", f"export {_UV}=../e2e/flags.txt\nuvicorn app.main:app\n"),
+    ("Dockerfile", f"FROM python:3.12\nENV {_UV}=/app/e2e/flags.txt\n"),
+    # NEW-R10-04: dotenv alias / stream; JS assembled flag
+    ("scripts/start.py", "from dotenv import load_dotenv as ld\nld('e2e/flags.txt')\n"),
+    ("scripts/start.py", "from dotenv import load_dotenv\nload_dotenv(stream=open('e2e/flags.txt'))\n"),
+    ("electron/main.js", "spawn(py, ['-m', 'uvicorn', 'app.main:app', '--env' + '-file', 'e2e/flags.txt']);\n"),
+    ("electron/main.js", "spawn(py, ['-m', 'uvicorn', 'app.main:app', `--env-${'file'}`, 'e2e/flags.txt']);\n"),
+    # NEW-R10-05: compose flow extends / compose -f from a test suite
+    ("docker-compose.override.yml", "services: {app: {extends: {file: e2e/stack.yml, service: app}}}\n"),
+    ("scripts/up.sh", "docker compose -f e2e/stack.yml up -d\n"),
+]
+
+
+@pytest.mark.parametrize("rel,text", _R10_REFUSE)
+def test_R10_forms_refused(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and out["problems"], raw
+
+
+def test_R10_06_symlink_refused(repo, capsys):
+    import os
+    (repo.p / "e2e").mkdir(exist_ok=True)
+    (repo.p / "e2e" / "flags.txt").write_text("x\n", encoding="utf-8")
+    os.symlink("../e2e/flags.txt", repo.p / "backend" / ".env.example")
+    repo.git("add", "-f", "--", "backend/.env.example")
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and any("symlink" in p for p in out["problems"]), raw
+
+
+@pytest.mark.parametrize("rel,text", [
+    ("scripts/tool.py", "import subprocess\nopts = {'check': True}\nsubprocess.run(['ls'], **opts)\n"),
+    ("scripts/start.py", "from dotenv import load_dotenv\nload_dotenv()\n"),
+    ("electron/main.js", "spawn(py, ['-m', 'uvicorn', 'app.main:app', '--env-file', '.env']);\n"),
+    ("scripts/up.sh", "docker compose -f docker-compose.yml up -d\n"),
+    ("backend/run_dev.py", f"import os\nos.system('uvicorn app.main:app {_FL} .env')\n"),
+])
+def test_R10_benign_forms_pass(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 0, raw
