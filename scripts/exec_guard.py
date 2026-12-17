@@ -49,7 +49,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-POLICY_VERSION = "EXEC-GUARD-1.5.6 (2026-12-17, independent-QA round-10: restore 1.5.4 line/CLI rules beside the AST check NEW-R10-02, uvicorn env-file variable NEW-R10-03, config.py shapes NEW-R10-01, dotenv alias/stream + JS concat NEW-R10-04, compose flow/-f NEW-R10-05, symlinks NEW-R10-06)"
+POLICY_VERSION = "EXEC-GUARD-1.5.7 (2026-12-17, round-11 NEW-R11-03 CLI quote/empty-value regression; independent-QA round-10: restore 1.5.4 line/CLI rules beside the AST check NEW-R10-02, uvicorn env-file variable NEW-R10-03, config.py shapes NEW-R10-01, dotenv alias/stream + JS concat NEW-R10-04, compose flow/-f NEW-R10-05, symlinks NEW-R10-06)"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ZERO = re.compile(r"^0+$")
 
@@ -155,7 +155,9 @@ _FLAG = "--env" + "-file"  # spelled in two pieces so this module does not trip 
 _UV_ENVFILE_VAR = re.compile(r"UVICORN_ENV" r"_FILE", re.I)
 _PY_ENV_FILE = re.compile(r"\b_?env_file\s*=\s*(?P<v>[^\n]*)")
 _DOTENV_CALL = re.compile(r"\b(load_dotenv|dotenv_values)\s*\((?P<v>[^\n]*)")
-_CLI_ENV_FILE = re.compile(r"--env-file(?:\s*=\s*|\s+)(?P<v>[\"']?[^\s;&|\"'`)\],]+)")
+# NEW-R11-03 (1.5.7): any run of leading quotes (''path, "'path) is consumed, and an EMPTY value (the path comes
+# from a variable / concatenation, e.g. '--env-file ' + path) is refused rather than skipped
+_CLI_ENV_FILE = re.compile(r"--env-file(?:\s*=\s*|\s+)(?P<v>[\"'`]*[^\s;&|\"'`)\],]*)")
 _YAML_ENV_FILE = re.compile(r"^(?P<ind>\s*)-?\s*[\"']?env_file[\"']?\s*:\s*(?P<v>[^#\n]*)", re.M)
 _YAML_ENV_FILE_INLINE = re.compile(r"[{,]\s*[\"']?env_file[\"']?\s*:\s*(?P<v>\[[^\]]*\]|[^,}\n]*)")
 _COMPOSE_NAME = re.compile(r"(^|/)(docker-)?compose[^/]*\.ya?ml$|(^|/)docker-compose[^/]*\.ya?ml$", re.I)
@@ -175,9 +177,10 @@ def _env_file_problems(path: str, blob: str) -> list[str]:
     # The guard's own source names the flag in its diagnostics (its history would otherwise refuse itself under
     # a later rule); it is a CODEOWNERS file and never launches the backend with an env file. Documented residual.
     for m in ([] if path == "scripts/exec_guard.py" else _CLI_ENV_FILE.finditer(blob)):
-        x = m.group("v").strip("\"'")
+        x = m.group("v").strip("\"'`")
         if x not in ENV_FILE_ALLOWED:
-            bad.append(f"env-file CLI flag value {x[:60]!r} not on the allow-list")
+            bad.append(f"env-file CLI flag value {x[:60]!r} not on the allow-list" if x else
+                       "env-file CLI flag without a literal path (variable / concatenation)")
     if is_yaml:
         # NEW-R9-03: flow-mapping services and quoted keys; compose include:/extends: pull in YAML from anywhere
         for m in _YAML_ENV_FILE_INLINE.finditer(blob):
@@ -808,7 +811,7 @@ def check_change(base: str, target: str, label: str, lint: bool) -> tuple[list[s
         if not ENV_LINE_EXEMPT.match(p) and not p.startswith("docs/") and not (
                 p.endswith(".py") or re.search(r"\.ya?ml$", p, re.I) or CONFIG_FILE.search(p)):
             for m in _CLI_ENV_FILE.finditer(added.replace("\0", "")):  # NEW-R10-05: any other launcher text
-                if m.group("v").strip("\"'") not in ENV_FILE_ALLOWED:
+                if m.group("v").strip("\"'`") not in ENV_FILE_ALLOWED:
                     problems.append(f"env-file CLI flag value off the allow-list in {p} (NEW-R8-02 env-file allow-list)")
         if not ENV_LINE_EXEMPT.match(p) and re.search(r"docker[- ]compose[^\n]*\s-f\s*\S*(e2e|backend/tests)/", added):
             problems.append(f"docker compose -f loads a compose file from a test suite in {p} (NEW-R10-05)")

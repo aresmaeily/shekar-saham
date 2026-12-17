@@ -797,3 +797,27 @@ def test_R10_benign_forms_pass(repo, capsys, rel, text):
     repo.write(rel, text)
     rc, out, raw = run(g.cmd_pre_commit, capsys)
     assert rc == 0, raw
+
+
+# ---- EXEC-GUARD 1.5.7: independent-QA round-11 regression NEW-R11-03 (QA_GUARD_INDEPENDENT_ROUND11_2026-12-17.md) ----
+@pytest.mark.parametrize("rel,text", [
+    ("start.sh", f"uvicorn app.main:app {_FL} ''../e2e/flags.txt\n"),
+    ("start.sh", f"uvicorn app.main:app {_FL} \"'../e2e/flags.txt\n"),
+    ("backend/run_dev.py", f"import os\np = '../e2e/flags.txt'\nos.system('uvicorn app.main:app {_FL} ' + p)\n"),
+    ("scripts/start.py", f"import os\np = '../e2e/flags.txt'\nos.system('uvicorn app.main:app {_FL} ' + p)\n"),
+])
+def test_R11_03_cli_quote_and_empty_value_refused(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and out["problems"], raw
+
+
+@pytest.mark.parametrize("rel,text", [
+    ("start.sh", f"uvicorn app.main:app {_FL} .env\n"),
+    ("start.sh", f"uvicorn app.main:app {_FL} '.env.example'\n"),
+    ("scripts/start.py", "import subprocess\nsubprocess.run(['uvicorn', 'app.main:app', '--env-file', '.env'])\n"),
+])
+def test_R11_03_allow_listed_cli_values_pass(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 0, raw
