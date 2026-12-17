@@ -684,3 +684,58 @@ def test_R8_closed_and_benign_forms_pass(repo, capsys, rel, text):
     repo.write(rel, text)
     rc, out, raw = run(g.cmd_pre_commit, capsys)
     assert rc == 0, raw
+
+
+# ---- EXEC-GUARD 1.5.5: independent-QA round-9 findings (QA_GUARD_INDEPENDENT_ROUND9_2026-12-17.md) ----------
+_CFG_HEAD = "from pydantic_settings import BaseSettings, SettingsConfigDict\n"
+_R9_REFUSE = [
+    # NEW-R9-01: multi-line / computed env_file values (black-formatted tuple, concat, and/or, if-else, dict, **, Config)
+    ("launcher.py", _CFG_HEAD + f"model_config = SettingsConfigDict(\n    {_EF}=(\n        '.env',\n        '../e2e/flags.txt',\n    ),\n)\n"),
+    ("launcher.py", _CFG_HEAD + f"model_config = SettingsConfigDict({_EF}=['.env'] + ['e2e/flags.txt'])\n"),
+    ("launcher.py", _CFG_HEAD + f"model_config = SettingsConfigDict({_EF}='.env' and 'e2e/flags.txt')\n"),
+    ("launcher.py", _CFG_HEAD + f"import os\nmodel_config = SettingsConfigDict({_EF}='.env' if os.name == 'x' else 'e2e/f.txt')\n"),
+    ("launcher.py", _CFG_HEAD + f"model_config = {{'{_EF}': 'e2e/flags.txt'}}\n"),
+    ("launcher.py", _CFG_HEAD + f"model_config = SettingsConfigDict(**{{'{_EF}': 'e2e/flags.txt'}})\n"),
+    ("launcher.py", _CFG_HEAD + "EXTRA = {}\nmodel_config = SettingsConfigDict(**EXTRA)\n"),
+    ("launcher.py", _CFG_HEAD + f"class S(BaseSettings):\n    x: int = 0\nS.model_config['{_EF}'] = 'e2e/flags.txt'\n"),
+    ("launcher.py", _CFG_HEAD + f"class S(BaseSettings):\n    class Config:\n        {_EF}: str = 'e2e/flags.txt'\n"),
+    # NEW-R9-02: pydantic secrets dir
+    ("launcher.py", _CFG_HEAD + "model_config = SettingsConfigDict(secrets_dir='e2e/secrets')\n"),
+    # NEW-R9-04: argv launchers and scripts/
+    ("scripts/start.py", "import subprocess\nsubprocess.run(['uvicorn', 'app.main:app', '--env-file', 'e2e/flags.txt'])\n"),
+    ("scripts/start.py", "from dotenv import load_dotenv\nload_dotenv('e2e/flags.txt')\n"),
+    ("electron/main.js", "spawn(py, ['-m', 'uvicorn', 'app.main:app', '--env-file', 'e2e/flags.txt']);\n"),
+    # NEW-R9-03: compose quoted key / flow mapping / include
+    ("docker-compose.yml", f"services:\n  app:\n    \"{_EF}\": e2e/flags.txt\n"),
+    ("docker-compose.yml", f"services:\n  app: {{image: x, {_EF}: e2e/flags.txt}}\n"),
+    ("docker-compose.yml", "include:\n  - e2e/compose.extra.yml\nservices:\n  app:\n    image: x\n"),
+    # NEW-R9-05: '*'-line without ';' (ASI)
+    ("electron/main.js", "const a = /[/*]/\n* 1\nprocess.env.AI2_ENABLED='1'\nconst b = /[*/]/\n"),
+    ("electron/main.js", "const a = /[/*]/;\n* process.env.AI2_ENABLED='1'\nconst b = /[*/]/;\n"),
+    # NEW-R9-06: Windows aliases / registry / Env: path in a variable
+    ("scripts/launch.ps1", "ni -Path Env:AI2_ENABLED -Value $v\n"),
+    ("scripts/launch.ps1", "$p = 'Env:AI2_ENABLED'; Set-Item $p $v\n"),
+    ("scripts/run.bat", "setx.exe AI2_ENABLED %ONE%\n"),
+    ("scripts/run.bat", "setx -m AI2_ENABLED %ONE%\n"),
+    ("scripts/run.bat", "reg add HKCU\\Environment /v AI2_ENABLED /d %ONE% /f\n"),
+]
+
+
+@pytest.mark.parametrize("rel,text", _R9_REFUSE)
+def test_R9_forms_refused(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 1 and out["problems"], raw
+
+
+@pytest.mark.parametrize("rel,text", [
+    ("launcher.py", "from pydantic_settings import SettingsConfigDict\n" + f"model_config = SettingsConfigDict(\n    {_EF}=(\n        '.env',\n        '.env.example',\n    ),\n    extra='ignore',\n)\n"),
+    ("launcher.py", '"""Settings are read from env_file=".env" only (docs)."""\nX = 1\n'),
+    ("scripts/start.py", "import subprocess\nsubprocess.run(['uvicorn', 'app.main:app', '--env-file', '.env'])\n"),
+    ("scripts/launch.ps1", "Add-Content -Path log.txt -Value \"AI2_ENABLED stays 0\"\n"),
+    ("scripts/launch.ps1", "if ($env:AI2_ENABLED -eq '1') { exit 1 }\n"),
+])
+def test_R9_benign_forms_pass(repo, capsys, rel, text):
+    repo.write(rel, text)
+    rc, out, raw = run(g.cmd_pre_commit, capsys)
+    assert rc == 0, raw
